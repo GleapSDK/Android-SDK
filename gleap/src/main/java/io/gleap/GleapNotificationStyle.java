@@ -61,14 +61,41 @@ class GleapNotificationStyle {
         if (isDarkTheme()) {
             return Color.argb(26, 255, 255, 255);
         }
-        return Color.argb(10, 0, 0, 0);
+        return Color.argb(26, 0, 0, 0);
     }
 
-    // The card corner radius, derived from the project's border radius setting
-    // exactly like the web widget's containerRadius.
+    // The reply buttons' hairline: lighter than the card's on a light theme.
+    static int buttonHairlineColor() {
+        return isDarkTheme() ? Color.argb(26, 255, 255, 255) : Color.argb(18, 0, 0, 0);
+    }
+
+    // The message text of a chat message's card: Intercom's near-black on a light theme.
+    static int messageTextColor() {
+        return isDarkTheme() ? contrastColor() : Color.rgb(0x14, 0x16, 0x1A);
+    }
+
+    // The sender and time line under a chat message.
+    static int metaTextColor() {
+        return isDarkTheme() ? subTextColor() : Color.rgb(0x6C, 0x6F, 0x74);
+    }
+
+    static int primaryColor() {
+        try {
+            return Color.parseColor(GleapConfig.getInstance().getColor());
+        } catch (Exception exp) {
+            return Color.BLACK;
+        }
+    }
+
+    // Black or white, whichever reads on the given colour (the web widget's calculateContrast).
+    static int contrastOf(int color) {
+        double yiq = ((Color.red(color) * 299d) + (Color.green(color) * 587d) + (Color.blue(color) * 114d)) / 1000d;
+        return yiq >= 160d ? Color.BLACK : Color.WHITE;
+    }
+
+    // The card corner radius: the project's border radius setting itself, as the web widget's cards.
     static int containerRadiusPx(Activity activity) {
-        int containerRadius = Math.round(GleapConfig.getInstance().getBorderRadius() * 0.8f);
-        return convertDpToPixel(containerRadius, activity);
+        return convertDpToPixel(GleapConfig.getInstance().getBorderRadius(), activity);
     }
 
     // The bot's avatar is a rounded rectangle rather than a circle — the same

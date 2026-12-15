@@ -21,6 +21,9 @@ import androidx.cardview.widget.CardView;
 
 import org.json.JSONObject;
 
+import java.util.Collections;
+import java.util.List;
+
 class GleapChatMessage {
     private String outboundId;
     private String type = "comment";
@@ -35,6 +38,9 @@ class GleapChatMessage {
     private String nextStepTitle;
     private String sendAt;
     private String createdAt;
+    // A chat message's whole text and reply buttons; news and checklists have neither.
+    private String cardText;
+    private List<GleapNotificationReplyButtons.Button> replyButtons = Collections.emptyList();
     private LinearLayout layout;
 
     public GleapChatMessage(String outboundId, String type, String text, String shareToken, GleapSender sender, String newsId, String image, int currentStep, int totalSteps, String nextStepTitle, String checklistId, String sendAt, String createdAt) {
@@ -59,7 +65,7 @@ class GleapChatMessage {
         } else if (type.equals("checklist")) {
             this.layout = getChecklistCard(activity);
         } else {
-            this.layout = getPlainMessage(activity);
+            this.layout = GleapNotificationMessageCard.build(activity, this);
         }
     }
 
@@ -77,6 +83,31 @@ class GleapChatMessage {
 
     public String getShareToken() {
         return shareToken;
+    }
+
+    /**
+     * Reads the whole text and the reply buttons from the notification's data.
+     */
+    GleapChatMessage withReplyContent(JSONObject data) {
+        this.cardText = GleapNotificationReplyButtons.cardText(data);
+        this.replyButtons = GleapNotificationReplyButtons.usableButtons(data);
+        return this;
+    }
+
+    String getCardText() {
+        return cardText != null ? cardText : text;
+    }
+
+    List<GleapNotificationReplyButtons.Button> getReplyButtons() {
+        return replyButtons;
+    }
+
+    String getSendAt() {
+        return sendAt;
+    }
+
+    String getCreatedAt() {
+        return createdAt;
     }
 
     public LinearLayout getComponent(Activity activity) {
@@ -98,7 +129,7 @@ class GleapChatMessage {
      * widget theme's background color. The card clips its children to the
      * rounded outline, so e.g. a news cover squares off against the corners.
      */
-    private CardView styledCard(Activity local, View content) {
+    CardView styledCard(Activity local, View content) {
         CardView cardView = new CardView(local);
         int containerRadius = GleapNotificationStyle.containerRadiusPx(local);
         cardView.setRadius(containerRadius);
@@ -128,7 +159,7 @@ class GleapChatMessage {
     // Sender avatar with the shape split the messenger makes: teammates stay
     // circular, the bot gets a rounded square. `isBot` is absent on payloads
     // from servers that don't send it yet, which falls through to the circle.
-    private ImageView avatarImageView(Activity local, int sizeDp) {
+    ImageView avatarImageView(Activity local, int sizeDp) {
         ImageView avatarImage = new ImageView(local);
         avatarImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
         avatarImage.setBackgroundColor(GleapNotificationStyle.shadeOfColor(GleapNotificationStyle.backgroundColor(), GleapNotificationStyle.isDarkTheme() ? 30 : -12));
@@ -149,7 +180,7 @@ class GleapChatMessage {
         return avatarImage;
     }
 
-    private View.OnClickListener cardClickListener() {
+    View.OnClickListener cardClickListener() {
         return new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -158,28 +189,42 @@ class GleapChatMessage {
                 if (GleapOverlayManager.getInstance().maybeExpandStackOnTap()) {
                     return;
                 }
-
-                try {
-                    if (shareToken != null && !shareToken.equals("")) {
-                        JSONObject message = new JSONObject();
-                        message.put("shareToken", getShareToken());
-                        GleapConfig.getInstance().addGleapWebViewMessage(new GleapWebViewMessage("open-conversation", message));
-                    } else if (newsId != null && !newsId.equals("")) {
-                        JSONObject message = new JSONObject();
-                        message.put("id", getNewsId());
-                        GleapConfig.getInstance().addGleapWebViewMessage(new GleapWebViewMessage("open-news-article", message));
-                    } else if (checklistId != null && !checklistId.equals("")) {
-                        JSONObject message = new JSONObject();
-                        message.put("id", getChecklistId());
-                        GleapConfig.getInstance().addGleapWebViewMessage(new GleapWebViewMessage("open-checklist", message));
-                    }
-                    Gleap.getInstance().open();
-                } catch (Exception ex) {
-                }
-
-                GleapOverlayManager.getInstance().clearMessages();
+                openConversation();
             }
         };
+    }
+
+    /**
+     * Opens what the card shows (conversation, news article or checklist) and clears the stack.
+     */
+    void openConversation() {
+        try {
+            if (shareToken != null && !shareToken.equals("")) {
+                JSONObject message = new JSONObject();
+                message.put("shareToken", getShareToken());
+                GleapConfig.getInstance().addGleapWebViewMessage(new GleapWebViewMessage("open-conversation", message));
+            } else if (newsId != null && !newsId.equals("")) {
+                JSONObject message = new JSONObject();
+                message.put("id", getNewsId());
+                GleapConfig.getInstance().addGleapWebViewMessage(new GleapWebViewMessage("open-news-article", message));
+            } else if (checklistId != null && !checklistId.equals("")) {
+                JSONObject message = new JSONObject();
+                message.put("id", getChecklistId());
+                GleapConfig.getInstance().addGleapWebViewMessage(new GleapWebViewMessage("open-checklist", message));
+            }
+            Gleap.getInstance().open();
+        } catch (Exception ex) {
+            GleapLog.w("Could not open a notification", ex);
+        }
+
+        GleapOverlayManager.getInstance().clearMessages();
+    }
+
+    /**
+     * Removes this notification's card from the stack.
+     */
+    void removeCard() {
+        GleapOverlayManager.getInstance().notifications.removeNotificationViewFromLayout(this);
     }
 
     public LinearLayout getNews(Activity local) {
@@ -204,7 +249,7 @@ class GleapChatMessage {
 
         TextView titleComponent = new TextView(local);
         titleComponent.setId(View.generateViewId());
-        titleComponent.setText(getText().replace("{{name}}", getName()));
+        titleComponent.setText(getText().replace("{{name}}", getFirstName()));
         titleComponent.setTextSize(15);
         titleComponent.setTextColor(contrastColor);
         titleComponent.setSingleLine();
@@ -266,7 +311,7 @@ class GleapChatMessage {
 
         TextView titleComponent = new TextView(local);
         titleComponent.setId(View.generateViewId());
-        titleComponent.setText(getText().replace("{{name}}", getName()));
+        titleComponent.setText(getText().replace("{{name}}", getFirstName()));
         titleComponent.setTextSize(16);
         titleComponent.setTextColor(contrastColor);
         titleComponent.setSingleLine();
@@ -308,7 +353,7 @@ class GleapChatMessage {
 
         TextView nextStepComponent = new TextView(local);
         nextStepComponent.setId(View.generateViewId());
-        nextStepComponent.setText(getNextStepTitle().replace("{{name}}", getName()));
+        nextStepComponent.setText(getNextStepTitle().replace("{{name}}", getFirstName()));
         nextStepComponent.setTextColor(subTextColor);
         nextStepComponent.setTextSize(14);
         LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
@@ -317,115 +362,6 @@ class GleapChatMessage {
         );
         nextStepComponent.setLayoutParams(messageParams);
         cardContent.addView(nextStepComponent);
-
-        CardView cardView = styledCard(local, cardContent);
-
-        LinearLayout completeMessage = new LinearLayout(local);
-        completeMessage.setId(View.generateViewId());
-        completeMessage.setOrientation(LinearLayout.VERTICAL);
-        completeMessage.addView(cardView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        completeMessage.setOnClickListener(cardClickListener());
-        cardView.setOnClickListener(cardClickListener());
-
-        layout = completeMessage;
-        return completeMessage;
-    }
-
-    // Standard non-news notification. Avatar and text live inside one card (no
-    // speech-bubble tail), with the sender + time as a meta line below the
-    // message.
-    public LinearLayout getPlainMessage(Activity local) {
-        int contrastColor = GleapNotificationStyle.contrastColor();
-        int subTextColor = GleapNotificationStyle.subTextColor();
-        int contentPadding = convertDpToPixel(16, local);
-        int avatarSizeDp = 32;
-
-        LinearLayout cardContent = new LinearLayout(local);
-        cardContent.setOrientation(LinearLayout.HORIZONTAL);
-        cardContent.setBaselineAligned(false);
-        cardContent.setPadding(contentPadding, contentPadding, contentPadding, contentPadding);
-
-        boolean hasAvatar = getSender() != null && getSender().getProfileImageUrl() != null && !getSender().getProfileImageUrl().equals("");
-        if (hasAvatar) {
-            ImageView avatarImage = avatarImageView(local, avatarSizeDp);
-            LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(convertDpToPixel(avatarSizeDp, local), convertDpToPixel(avatarSizeDp, local));
-            avatarParams.setMarginEnd(convertDpToPixel(10, local));
-            cardContent.addView(avatarImage, avatarParams);
-        }
-
-        LinearLayout body = new LinearLayout(local);
-        body.setOrientation(LinearLayout.VERTICAL);
-
-        TextView messageComponent = new TextView(local);
-        messageComponent.setId(View.generateViewId());
-        messageComponent.setText(getText().replace("{{name}}", getName()));
-        messageComponent.setTextColor(contrastColor);
-        messageComponent.setTextSize(15);
-        messageComponent.setMaxLines(2);
-        messageComponent.setEllipsize(TextUtils.TruncateAt.END);
-        body.addView(messageComponent, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // The "Sender · 5 minutes ago" line under the message. Either half may
-        // be missing, so the separator only appears when both are present. The
-        // sender may truncate; the timestamp never does.
-        String senderName = getSender() != null ? getSender().getName() : null;
-        boolean hasSenderName = senderName != null && !senderName.equals("");
-        String timeLabel = GleapNotificationStyle.relativeTimeLabel(sendAt, createdAt);
-        if (hasSenderName || timeLabel != null) {
-            LinearLayout metaRow = new LinearLayout(local);
-            metaRow.setOrientation(LinearLayout.HORIZONTAL);
-            metaRow.setGravity(Gravity.CENTER_VERTICAL);
-
-            TextView timeTextView = null;
-            float timeWidth = 0;
-            if (timeLabel != null) {
-                timeTextView = new TextView(local);
-                timeTextView.setText(timeLabel);
-                timeTextView.setTextSize(13);
-                timeTextView.setTextColor(subTextColor);
-                timeTextView.setSingleLine();
-                timeWidth = timeTextView.getPaint().measureText(timeLabel);
-            }
-
-            if (hasSenderName) {
-                TextView senderTextView = new TextView(local);
-                senderTextView.setText(senderName);
-                senderTextView.setTextSize(13);
-                senderTextView.setTextColor(subTextColor);
-                senderTextView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-                senderTextView.setSingleLine();
-                senderTextView.setEllipsize(TextUtils.TruncateAt.END);
-
-                if (timeTextView != null) {
-                    int dotSpace = convertDpToPixel(13, local);
-                    int bodyWidth = GleapNotificationStyle.stackWidthPx(local) - (contentPadding * 2) - (hasAvatar ? convertDpToPixel(avatarSizeDp + 10, local) : 0);
-                    senderTextView.setMaxWidth(Math.max(0, bodyWidth - dotSpace - (int) Math.ceil(timeWidth)));
-                }
-                metaRow.addView(senderTextView);
-
-                if (timeTextView != null) {
-                    TextView dotTextView = new TextView(local);
-                    dotTextView.setText("•");
-                    dotTextView.setTextSize(13);
-                    dotTextView.setTextColor(Color.argb(153, Color.red(subTextColor), Color.green(subTextColor), Color.blue(subTextColor)));
-                    LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                    dotParams.setMarginStart(convertDpToPixel(5, local));
-                    dotParams.setMarginEnd(convertDpToPixel(5, local));
-                    metaRow.addView(dotTextView, dotParams);
-                }
-            }
-
-            if (timeTextView != null) {
-                metaRow.addView(timeTextView);
-            }
-
-            LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            metaParams.setMargins(0, convertDpToPixel(5, local), 0, 0);
-            body.addView(metaRow, metaParams);
-        }
-
-        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        cardContent.addView(body, bodyParams);
 
         CardView cardView = styledCard(local, cardContent);
 
@@ -457,7 +393,7 @@ class GleapChatMessage {
         return Resources.getSystem().getDisplayMetrics().widthPixels;
     }
 
-    private String getName() {
+    String getFirstName() {
         try {
             GleapSessionProperties userProperties = GleapSessionController.getInstance().getGleapUserSession();
             if (userProperties != null) {

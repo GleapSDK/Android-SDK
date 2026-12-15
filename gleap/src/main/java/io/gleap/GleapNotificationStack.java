@@ -569,9 +569,9 @@ class GleapNotificationStack {
                         targetAlpha = 0f;
                     }
 
-                    if (heights[i] > frontHeight) {
-                        clip = new Rect(-overscan, -overscan, stackWidth + overscan, frontHeight);
-                    }
+                    // Only the front card's box hides what is behind it: its button row is see-through.
+                    int frontBox = GleapNotificationMessageCard.boxHeight(cards.get(count - 1), frontHeight);
+                    clip = new Rect(-overscan, -overscan, stackWidth + overscan, Math.min(heights[i], frontBox));
                 } else {
                     targetScale = 1f;
                     targetTy = -(newerHeights + (depth * gap));

@@ -602,9 +602,7 @@ class GleapEventService {
                 profileImageUrl = sender.getString("profileImageUrl");
             }
 
-            if (sender.has("isBot")) {
-                senderIsBot = sender.optBoolean("isBot", false);
-            }
+            senderIsBot = sender.optBoolean("isBot", false);
         }
 
         if (messageData.has("conversation")) {
@@ -646,7 +644,7 @@ class GleapEventService {
 
         GleapSender sender = new GleapSender(senderName, profileImageUrl, senderIsBot);
         return new GleapChatMessage(outboundId, type, text, shareToken, sender, newsId, coverImageUrl, currentStep,
-                totalSteps, nextStepTitle, checklistId, sendAt, createdAt);
+                totalSteps, nextStepTitle, checklistId, sendAt, createdAt).withReplyContent(messageData);
     }
 
     public void processEventData(JSONObject data) throws Exception {
