@@ -188,4 +188,12 @@ final class GleapNotificationReplyButtons {
         int lines = (int) Math.floor(freeHeightDp / MESSAGE_LINE_HEIGHT_DP);
         return Math.max(MIN_MESSAGE_LINES, Math.min(MAX_MESSAGE_LINES, lines));
     }
+
+    /**
+     * The preview a news card shows under its title: {@code previewText} when the server sends
+     * it as a string that is not blank, trimmed; "" otherwise, and the card shows the sender.
+     */
+    static String newsPreview(JSONObject data) {
+        throw new UnsupportedOperationException("not implemented");
+    }
 }

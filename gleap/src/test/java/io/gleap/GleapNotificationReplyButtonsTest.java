@@ -221,4 +221,21 @@ public class GleapNotificationReplyButtonsTest {
                     GleapNotificationReplyButtons.messageLineLimit(heights[i]));
         }
     }
+
+    @Test
+    public void aNewsCardShowsThePreviewTextTheServerSendsAsAString() throws Exception {
+        assertEquals("Add up to three buttons.",
+                GleapNotificationReplyButtons.newsPreview(new JSONObject().put("previewText", "  Add up to three buttons.\n")));
+    }
+
+    @Test
+    public void aNewsCardHasNoPreviewWithoutAUsableString() throws Exception {
+        assertEquals("no data", "", GleapNotificationReplyButtons.newsPreview(null));
+        assertEquals("no field", "", GleapNotificationReplyButtons.newsPreview(new JSONObject()));
+        assertEquals("JSON null", "", GleapNotificationReplyButtons.newsPreview(new JSONObject().put("previewText", JSONObject.NULL)));
+        assertEquals("blank", "", GleapNotificationReplyButtons.newsPreview(new JSONObject().put("previewText", "  \n ")));
+        assertEquals("a number", "", GleapNotificationReplyButtons.newsPreview(new JSONObject().put("previewText", 7)));
+        assertEquals("an object", "", GleapNotificationReplyButtons.newsPreview(
+                new JSONObject().put("previewText", new JSONObject().put("localized", new JSONObject().put("en", "Hi")))));
+    }
 }
