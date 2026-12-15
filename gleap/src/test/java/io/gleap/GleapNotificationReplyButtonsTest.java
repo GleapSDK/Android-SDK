@@ -210,4 +210,15 @@ public class GleapNotificationReplyButtonsTest {
         assertEquals("https://img.test/anna.png", GleapNotificationReplyButtons.senderPicture(
                 new JSONObject().put("profileImageUrl", "https://img.test/anna.png")));
     }
+
+    @Test
+    public void aLongMessageShowsTheWholeLinesThatFitTheFreeHeightBetweenTwoAndFifteen() {
+        // One line is 19.6dp high.
+        float[] heights = {1000f, 294f, 293f, 100f, 98f, 97f, 39.2f, 10f, 0f, -50f};
+        int[] lines = {15, 15, 14, 5, 5, 4, 2, 2, 2, 2};
+        for (int i = 0; i < heights.length; i++) {
+            assertEquals("lines for a free height of " + heights[i] + "dp", lines[i],
+                    GleapNotificationReplyButtons.messageLineLimit(heights[i]));
+        }
+    }
 }

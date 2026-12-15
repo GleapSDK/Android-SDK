@@ -175,4 +175,12 @@ final class GleapNotificationReplyButtons {
     private static String nonEmptyString(Object value) {
         return value instanceof String && ((String) value).length() > 0 ? (String) value : null;
     }
+
+    /**
+     * How many lines of a message a card shows when {@code freeHeightDp} are free for its text:
+     * the whole 19.6dp lines that fit, at least 2 and at most 15.
+     */
+    static int messageLineLimit(float freeHeightDp) {
+        throw new UnsupportedOperationException("not implemented");
+    }
 }
