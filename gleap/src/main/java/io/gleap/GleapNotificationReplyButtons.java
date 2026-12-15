@@ -124,6 +124,15 @@ final class GleapNotificationReplyButtons {
     }
 
     /**
+     * The sender's picture url, or "" without one. The server sends null for a teammate
+     * without a picture.
+     */
+    static String senderPicture(JSONObject sender) {
+        Object picture = sender != null ? sender.opt("profileImageUrl") : null;
+        return picture instanceof String ? (String) picture : "";
+    }
+
+    /**
      * Up to two initials of a name: the first letter or digit of its first two words.
      */
     static String initials(String name) {

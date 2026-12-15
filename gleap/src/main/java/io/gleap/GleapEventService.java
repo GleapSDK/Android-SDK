@@ -598,9 +598,7 @@ class GleapEventService {
                 senderName = sender.getString("name");
             }
 
-            if (sender.has("profileImageUrl")) {
-                profileImageUrl = sender.getString("profileImageUrl");
-            }
+            profileImageUrl = GleapNotificationReplyButtons.senderPicture(sender);
 
             senderIsBot = sender.optBoolean("isBot", false);
         }
