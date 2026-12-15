@@ -194,6 +194,7 @@ final class GleapNotificationReplyButtons {
      * it as a string that is not blank, trimmed; "" otherwise, and the card shows the sender.
      */
     static String newsPreview(JSONObject data) {
-        throw new UnsupportedOperationException("not implemented");
+        Object preview = data != null ? data.opt("previewText") : null;
+        return preview instanceof String ? ((String) preview).trim() : "";
     }
 }

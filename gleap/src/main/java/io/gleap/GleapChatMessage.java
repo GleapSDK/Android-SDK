@@ -10,6 +10,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewOutlineProvider;
@@ -18,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.cardview.widget.CardView;
+import androidx.core.widget.TextViewCompat;
 
 import org.json.JSONObject;
 
@@ -41,6 +43,8 @@ class GleapChatMessage {
     // A chat message's whole text and reply buttons; news and checklists have neither.
     private String cardText;
     private List<GleapNotificationReplyButtons.Button> replyButtons = Collections.emptyList();
+    // What a news card shows under its title; "" shows the sender.
+    private String newsPreview = "";
     private LinearLayout layout;
 
     public GleapChatMessage(String outboundId, String type, String text, String shareToken, GleapSender sender, String newsId, String image, int currentStep, int totalSteps, String nextStepTitle, String checklistId, String sendAt, String createdAt) {
@@ -86,11 +90,12 @@ class GleapChatMessage {
     }
 
     /**
-     * Reads the whole text and the reply buttons from the notification's data.
+     * Reads the whole text, the reply buttons and a news item's preview from the notification's data.
      */
     GleapChatMessage withReplyContent(JSONObject data) {
         this.cardText = GleapNotificationReplyButtons.cardText(data);
         this.replyButtons = GleapNotificationReplyButtons.usableButtons(data);
+        this.newsPreview = GleapNotificationReplyButtons.newsPreview(data);
         return this;
     }
 
@@ -230,7 +235,7 @@ class GleapChatMessage {
     public LinearLayout getNews(Activity local) {
         int contrastColor = GleapNotificationStyle.contrastColor();
         int subTextColor = GleapNotificationStyle.subTextColor();
-        int contentPadding = convertDpToPixel(16, local);
+        int contentPadding = convertDpToPixel(14, local);
 
         LinearLayout cardContent = new LinearLayout(local);
         cardContent.setOrientation(LinearLayout.VERTICAL);
@@ -243,6 +248,8 @@ class GleapChatMessage {
         cardContent.addView(topImage, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, convertDpToPixel(155, local)));
         GleapImageLoader.load(image, topImage, null);
 
+        int lineHeight = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
+                GleapNotificationReplyButtons.MESSAGE_LINE_HEIGHT_DP, local.getResources().getDisplayMetrics()));
         LinearLayout bottomPart = new LinearLayout(local);
         bottomPart.setOrientation(LinearLayout.VERTICAL);
         bottomPart.setPadding(contentPadding, contentPadding, contentPadding, contentPadding);
@@ -250,15 +257,28 @@ class GleapChatMessage {
         TextView titleComponent = new TextView(local);
         titleComponent.setId(View.generateViewId());
         titleComponent.setText(getText().replace("{{name}}", getFirstName()));
-        titleComponent.setTextSize(15);
+        titleComponent.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         titleComponent.setTextColor(contrastColor);
-        titleComponent.setSingleLine();
+        TextViewCompat.setLineHeight(titleComponent, lineHeight);
+        titleComponent.setMaxLines(3);
         titleComponent.setEllipsize(TextUtils.TruncateAt.END);
         titleComponent.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         bottomPart.addView(titleComponent);
 
+        // As the web widget: the article's preview on up to two lines, or without one the sender.
         boolean hasSender = getSender() != null && getSender().getName() != null && !getSender().getName().equals("");
-        if (hasSender) {
+        if (!newsPreview.isEmpty()) {
+            TextView previewComponent = new TextView(local);
+            previewComponent.setText(newsPreview);
+            previewComponent.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            previewComponent.setTextColor(subTextColor);
+            TextViewCompat.setLineHeight(previewComponent, lineHeight);
+            previewComponent.setMaxLines(2);
+            previewComponent.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            previewParams.topMargin = convertDpToPixel(4, local);
+            bottomPart.addView(previewComponent, previewParams);
+        } else if (hasSender) {
             LinearLayout userLayout = new LinearLayout(local);
             userLayout.setOrientation(LinearLayout.HORIZONTAL);
             userLayout.setGravity(Gravity.CENTER_VERTICAL);
@@ -275,13 +295,13 @@ class GleapChatMessage {
             usernameTextView.setId(View.generateViewId());
             usernameTextView.setText(getSender().getName());
             usernameTextView.setTextColor(subTextColor);
-            usernameTextView.setTextSize(14);
+            usernameTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             usernameTextView.setSingleLine();
             usernameTextView.setEllipsize(TextUtils.TruncateAt.END);
             userLayout.addView(usernameTextView);
 
             LinearLayout.LayoutParams userParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            userParams.setMargins(0, convertDpToPixel(6, local), 0, 0);
+            userParams.setMargins(0, convertDpToPixel(4, local), 0, 0);
             bottomPart.addView(userLayout, userParams);
         }
 
