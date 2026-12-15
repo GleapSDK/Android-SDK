@@ -13,6 +13,10 @@ import java.util.Locale;
  * the sender's initials when there is no picture, and the reply buttons it may draw.
  */
 final class GleapNotificationReplyButtons {
+    static final float MESSAGE_LINE_HEIGHT_DP = 19.6f;
+    private static final int MIN_MESSAGE_LINES = 2;
+    private static final int MAX_MESSAGE_LINES = 15;
+
     // The server's button actions; a value it adds later is ignored.
     static final String ACTION_REPLY = "reply";
     static final String ACTION_WORKFLOW = "workflow";
@@ -181,6 +185,7 @@ final class GleapNotificationReplyButtons {
      * the whole 19.6dp lines that fit, at least 2 and at most 15.
      */
     static int messageLineLimit(float freeHeightDp) {
-        throw new UnsupportedOperationException("not implemented");
+        int lines = (int) Math.floor(freeHeightDp / MESSAGE_LINE_HEIGHT_DP);
+        return Math.max(MIN_MESSAGE_LINES, Math.min(MAX_MESSAGE_LINES, lines));
     }
 }

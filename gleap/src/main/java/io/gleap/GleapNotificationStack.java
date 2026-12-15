@@ -39,6 +39,7 @@ class GleapNotificationStack {
     private FrameLayout closeButtonContainer;
     private boolean stackExpanded = false;
     private View pendingEntranceView;
+    private final GleapViewSizeWatcher overlaySize = new GleapViewSizeWatcher();
 
     GleapNotificationStack(GleapOverlayManager owner) {
         this.owner = owner;
@@ -153,6 +154,16 @@ class GleapNotificationStack {
                     notificationContainerLayout.setGravity(Gravity.LEFT);
 
                     owner.layout.addView(notificationContainerLayout);
+                    // A message's card fits its text to the height: build the cards again when
+                    // the app rotates or resizes without a new activity.
+                    overlaySize.watch(owner.layout, new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!messages.isEmpty()) {
+                                rebuild(finalActivity);
+                            }
+                        }
+                    });
 
                     applyNotificationContainerConstraints(finalActivity);
 
@@ -349,6 +360,11 @@ class GleapNotificationStack {
      * they read the widget background once, when built.
      */
     void refreshColorScheme(Activity activity) {
+        rebuild(activity);
+    }
+
+    // Builds the cards again for the activity as it is now: its colors and its size.
+    private void rebuild(Activity activity) {
         try {
             for (GleapChatMessage message : this.messages) {
                 LinearLayout component = message.getComponent(null);
@@ -363,11 +379,12 @@ class GleapNotificationStack {
             destroyNotificationLayout();
             createNotificationLayout(activity);
         } catch (Exception exp) {
-            GleapLog.w("Could not re-theme the notifications", exp);
+            GleapLog.w("Could not rebuild the notifications", exp);
         }
     }
 
     void destroyNotificationLayout() {
+        overlaySize.stop();
         // The cards' views belong to the activity they were built for: the next activity builds
         // its own (the messages stay).
         for (GleapChatMessage message : this.messages) {

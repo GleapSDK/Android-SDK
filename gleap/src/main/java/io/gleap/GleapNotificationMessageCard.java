@@ -12,7 +12,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.cardview.widget.CardView;
@@ -28,7 +27,7 @@ final class GleapNotificationMessageCard {
     private static final int AVATAR_GAP_DP = 10;
     private static final int PADDING_VERTICAL_DP = 12;
     private static final int PADDING_HORIZONTAL_DP = 14;
-    private static final int MAX_TEXT_HEIGHT_DP = 300;
+    private static final int BUTTON_ROW_GAP_DP = 8;
 
     private GleapNotificationMessageCard() {
     }
@@ -38,6 +37,9 @@ final class GleapNotificationMessageCard {
      */
     static LinearLayout build(Activity local, GleapChatMessage message) {
         View.OnClickListener onCardTap = message.cardClickListener();
+        GleapNotificationButtonRow row = GleapNotificationButtonRow.create(local, message);
+        int lineLimit = GleapNotificationReplyButtons.messageLineLimit(
+                GleapNotificationStyle.freeMessageHeightDp(local, row, BUTTON_ROW_GAP_DP));
 
         LinearLayout cardContent = new LinearLayout(local);
         cardContent.setOrientation(LinearLayout.HORIZONTAL);
@@ -57,7 +59,7 @@ final class GleapNotificationMessageCard {
 
         LinearLayout body = new LinearLayout(local);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.addView(messageText(local, message, onCardTap),
+        body.addView(messageText(local, message, lineLimit),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         int bodyWidth = GleapNotificationStyle.stackWidthPx(local) - (horizontal * 2)
                 - (avatar != null ? convertDpToPixel(AVATAR_SIZE_DP + AVATAR_GAP_DP, local) : 0);
@@ -81,10 +83,9 @@ final class GleapNotificationMessageCard {
         unit.addView(cardView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         unit.setOnClickListener(onCardTap);
 
-        GleapNotificationButtonRow row = GleapNotificationButtonRow.create(local, message);
         if (row != null) {
             LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rowParams.topMargin = convertDpToPixel(8, local);
+            rowParams.topMargin = convertDpToPixel(BUTTON_ROW_GAP_DP, local);
             unit.addView(row, rowParams);
         }
         return unit;
@@ -133,24 +134,22 @@ final class GleapNotificationMessageCard {
         return initialsView;
     }
 
-    // The whole message with its line breaks; past 300dp it scrolls inside the card.
-    private static View messageText(Activity local, GleapChatMessage message, View.OnClickListener onCardTap) {
+    // The whole message with its line breaks. A very long one ends on a whole line with an
+    // ellipsis after lineLimit lines; the conversation behind the card has the rest.
+    private static View messageText(Activity local, GleapChatMessage message, int lineLimit) {
         TextView text = new TextView(local);
         text.setId(View.generateViewId());
         text.setText(message.getCardText().replace("{{name}}", message.getFirstName()));
         text.setTextColor(GleapNotificationStyle.messageTextColor());
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        int lineHeight = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 19.6f,
-                local.getResources().getDisplayMetrics()));
+        int lineHeight = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
+                GleapNotificationReplyButtons.MESSAGE_LINE_HEIGHT_DP, local.getResources().getDisplayMetrics()));
         TextViewCompat.setLineHeight(text, lineHeight);
-        // A tap on the text is a tap on the card; a drag scrolls a long message.
-        text.setOnClickListener(onCardTap);
-
-        ScrollView scroll = new CappedScrollView(local, convertDpToPixel(MAX_TEXT_HEIGHT_DP, local));
-        scroll.setVerticalScrollBarEnabled(true);
-        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        scroll.addView(text, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        return scroll;
+        text.setMaxLines(lineLimit);
+        text.setEllipsize(TextUtils.TruncateAt.END);
+        // A tap on the text is a tap on the card.
+        text.setOnClickListener(message.cardClickListener());
+        return text;
     }
 
     // "Sender • 5 minutes ago". Either half may be missing; the sender may truncate, the time never does.
@@ -199,25 +198,5 @@ final class GleapNotificationMessageCard {
         view.setTextColor(color);
         view.setSingleLine();
         return view;
-    }
-
-    /**
-     * A ScrollView that grows with its content up to a maximum height.
-     */
-    private static final class CappedScrollView extends ScrollView {
-        private final int maxHeight;
-
-        CappedScrollView(Context context, int maxHeight) {
-            super(context);
-            this.maxHeight = maxHeight;
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int mode = MeasureSpec.getMode(heightMeasureSpec);
-            int size = MeasureSpec.getSize(heightMeasureSpec);
-            int capped = mode == MeasureSpec.UNSPECIFIED ? maxHeight : Math.min(size, maxHeight);
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(capped, MeasureSpec.AT_MOST));
-        }
     }
 }
