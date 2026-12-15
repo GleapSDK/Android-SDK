@@ -194,4 +194,20 @@ public class GleapNotificationReplyButtonsTest {
         assertEquals("a dark theme keeps its own text colour",
                 0xFFFFFFFF, GleapNotificationReplyButtons.labelColor(0xFF485BFF, true, 0xFFFFFFFF));
     }
+
+    @Test
+    public void aSenderWithoutAPictureHasNoPictureUrl() throws Exception {
+        assertEquals("", GleapNotificationReplyButtons.senderPicture(new JSONObject().put("name", "Anna")));
+        // The server sends null for a teammate without a picture.
+        assertEquals("", GleapNotificationReplyButtons.senderPicture(
+                new JSONObject().put("name", "Anna").put("profileImageUrl", JSONObject.NULL)));
+        assertEquals("", GleapNotificationReplyButtons.senderPicture(new JSONObject().put("profileImageUrl", 7)));
+        assertEquals("", GleapNotificationReplyButtons.senderPicture(null));
+    }
+
+    @Test
+    public void aSendersPictureUrlIsKept() throws Exception {
+        assertEquals("https://img.test/anna.png", GleapNotificationReplyButtons.senderPicture(
+                new JSONObject().put("profileImageUrl", "https://img.test/anna.png")));
+    }
 }
