@@ -62,7 +62,8 @@ public class GleapAppInfoTest {
     }
 
     @Test
-    public void identifySendsTheAppVersion() throws Exception {
+    public void identifySendsNoAppVersion() throws Exception {
+        // A token-only identify carries no contact fields; session start reports the version.
         GleapAppInfo.setForTesting("2.0.620", "620");
         sdk.storeSession("id-1", "hash-1");
         sdk.server.respond("/sessions/identify", 200,
@@ -74,8 +75,7 @@ public class GleapAppInfoTest {
 
         JSONObject body = sdk.server.last("/sessions/identify").bodyJson();
         assertEquals("user-1", body.getString("userId"));
-        assertEquals("2.0.620", body.getJSONObject("app").getString("version"));
-        assertEquals("620", body.getJSONObject("app").getString("build"));
+        assertFalse(body.has("app"));
     }
 
     @Test
