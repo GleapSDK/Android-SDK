@@ -3,6 +3,8 @@ package io.gleap;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 
+import android.content.pm.PackageInfo;
+
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -22,7 +24,6 @@ public class GleapAppInfoTest {
 
     @After
     public void tearDown() {
-        GleapAppInfo.setForTesting(null, null);
         sdk.tearDown();
     }
 
@@ -86,5 +87,45 @@ public class GleapAppInfoTest {
         JSONObject app = sdk.server.last("/sessions").bodyJson().getJSONObject("app");
         assertFalse(app.has("version"));
         assertFalse(app.has("build"));
+    }
+
+    @Test
+    public void readsTheVersionFromThePackageInfo() throws Exception {
+        PackageInfo info = new PackageInfo();
+        info.versionName = "2.0.620";
+        info.versionCode = 620;
+
+        JSONObject app = GleapAppInfo.of(info);
+        assertEquals("2.0.620", app.getString("version"));
+        assertEquals("620", app.getString("build"));
+        assertEquals(0, GleapAppInfo.of((PackageInfo) null).length());
+    }
+
+    @Test
+    public void identifyKeepsTheAppsOwnAppAttribute() throws Exception {
+        GleapAppInfo.setForTesting("2.0.620", "620");
+        sdk.storeSession("id-1", "hash-1");
+        sdk.server.respond("/sessions/identify", 200,
+                "{\"gleapId\":\"id-9\",\"gleapHash\":\"hash-9\",\"userId\":\"user-1\"}");
+        GleapSessionProperties props = new GleapSessionProperties("user-1", "Ada", "ada@example.com", "hmac-1");
+        props.setCustomData(new JSONObject().put("app", "driver"));
+        sdk.controller.setPendingIdentificationAction(props);
+
+        new GleapIdentifyService().doInBackground();
+
+        assertEquals("driver", sdk.server.last("/sessions/identify").bodyJson().getString("app"));
+    }
+
+    @Test
+    public void aSessionHandedOverByTheMessengerSendsTheAppVersion() throws Exception {
+        GleapAppInfo.setForTesting("2.0.620", "620");
+        sdk.storeSession("id-1", "hash-1");
+        sdk.server.respond("/sessions", 200, "{\"gleapId\":\"id-2\",\"gleapHash\":\"hash-2\"}");
+
+        new GleapAdoptSessionService("id-2", "hash-2").doInBackground();
+
+        JSONObject app = sdk.server.last("/sessions").bodyJson().getJSONObject("app");
+        assertEquals("2.0.620", app.getString("version"));
+        assertEquals("620", app.getString("build"));
     }
 }

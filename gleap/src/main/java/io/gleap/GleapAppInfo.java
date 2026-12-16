@@ -1,5 +1,7 @@
 package io.gleap;
 
+import android.content.pm.PackageInfo;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
@@ -35,6 +37,11 @@ final class GleapAppInfo {
             // put() only throws for a null key or a non-finite number: neither can happen here.
         }
         return app;
+    }
+
+    @NonNull
+    static JSONObject of(@Nullable PackageInfo info) {
+        throw new UnsupportedOperationException("not implemented");
     }
 
     /** The running app's version and build, as PhoneMeta read them at initialization. */
