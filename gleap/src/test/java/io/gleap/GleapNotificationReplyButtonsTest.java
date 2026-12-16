@@ -238,4 +238,13 @@ public class GleapNotificationReplyButtonsTest {
         assertEquals("an object", "", GleapNotificationReplyButtons.newsPreview(
                 new JSONObject().put("previewText", new JSONObject().put("localized", new JSONObject().put("en", "Hi")))));
     }
+
+    @Test
+    public void anAnswerThatReturnsAfterALogoutIsNotThisContactsAnyMore() {
+        assertTrue("the same contact", GleapNotificationReplyButtons.sameContact("gid-1", "gid-1"));
+        assertTrue("no session before and after", GleapNotificationReplyButtons.sameContact(null, null));
+        assertFalse("logged out meanwhile", GleapNotificationReplyButtons.sameContact("gid-1", null));
+        assertFalse("another contact signed in meanwhile", GleapNotificationReplyButtons.sameContact("gid-1", "gid-2"));
+        assertFalse("a session started meanwhile", GleapNotificationReplyButtons.sameContact(null, "gid-2"));
+    }
 }

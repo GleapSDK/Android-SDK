@@ -109,6 +109,13 @@ final class GleapNotificationButtonRow extends ViewGroup {
         return shape;
     }
 
+    // The id of the session the SDK acts for, or null without one.
+    private static String currentContactId() {
+        GleapSessionController sessions = GleapSessionController.getInstance();
+        GleapSession session = sessions != null ? sessions.getUserSession() : null;
+        return session != null ? session.getId() : null;
+    }
+
     private void act(GleapNotificationReplyButtons.Button button) {
         if (busy || message == null) {
             return;
@@ -129,10 +136,15 @@ final class GleapNotificationButtonRow extends ViewGroup {
             getChildAt(i).setEnabled(false);
             getChildAt(i).setAlpha(0.6f);
         }
+        final String answeredAs = currentContactId();
         // The conversation opens after a failed answer too, so the contact can type it instead.
         GleapNotificationAnswer.send(message.getShareToken(), button.id, new Runnable() {
             @Override
             public void run() {
+                // After a logout the conversation is not this contact's any more.
+                if (!GleapNotificationReplyButtons.sameContact(answeredAs, currentContactId())) {
+                    return;
+                }
                 message.removeCard();
                 message.openConversation();
             }
