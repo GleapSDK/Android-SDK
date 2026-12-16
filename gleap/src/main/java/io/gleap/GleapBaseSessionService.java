@@ -70,6 +70,7 @@ class GleapBaseSessionService extends AsyncTask<Void, Void, Integer> {
         body.put("lang", GleapConfig.getInstance().getLanguage());
         body.put("platform", "android");
         body.put("deviceType", GleapHelper.getDeviceType());
+        body.put("app", GleapAppInfo.current());
         GleapHttp.writeJson(conn, body);
 
         try {

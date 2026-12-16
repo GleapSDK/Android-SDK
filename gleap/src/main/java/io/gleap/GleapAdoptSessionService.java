@@ -42,6 +42,7 @@ class GleapAdoptSessionService extends AsyncTask<Void, Void, Void> {
             body.put("lang", GleapConfig.getInstance().getLanguage());
             body.put("platform", "android");
             body.put("deviceType", GleapHelper.getDeviceType());
+            body.put("app", GleapAppInfo.current());
             GleapHttp.writeJson(conn, body);
 
             if (!GleapHttp.isSuccess(conn.getResponseCode())) {

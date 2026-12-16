@@ -223,5 +223,6 @@ class SdkTestEnvironment {
         GleapConfig.resetForTesting();
         GleapBug.resetForTesting();
         GleapEventService.resetForTesting();
+        GleapAppInfo.setForTesting(null, null);
     }
 }
