@@ -93,11 +93,9 @@ class GleapConnectivityManager {
         }
     }
 
-    @SuppressWarnings("deprecation")
     private static boolean isOnlineNow(ConnectivityManager cm) {
         try {
-            android.net.NetworkInfo info = cm.getActiveNetworkInfo();
-            return info != null && info.isConnected();
+            return GleapActiveNetwork.isConnected(cm);
         } catch (Exception ignore) {
             // Unknown: assume online, the socket's backoff handles a failed connect.
             return true;

@@ -9,7 +9,6 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -115,11 +114,7 @@ class GleapNotificationStack {
 
             // Set max width.
             try {
-                DisplayMetrics displayMetrics = new DisplayMetrics();
-                activity.getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
-                int deviceWidth = displayMetrics.widthPixels;
-                int deviceHeight = displayMetrics.heightPixels;
-                int smallerDimension = Math.min(deviceWidth, deviceHeight);
+                int smallerDimension = GleapWindowSize.smallerSidePx(activity);
                 int maxWidthPx = smallerDimension - convertDpToPixel(viewPadding * 2, activity);
                 set.constrainMaxWidth(notificationContainerLayout.getId(), maxWidthPx);
             } catch (Exception exp) {}

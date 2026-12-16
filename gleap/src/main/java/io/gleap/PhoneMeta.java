@@ -1,7 +1,6 @@
 package io.gleap;
 
 import android.Manifest;
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.Context;
@@ -11,7 +10,6 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
-import android.net.NetworkInfo;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
@@ -211,10 +209,8 @@ class PhoneMeta {
                 return "";
             }
 
-            //Only called when the permission is granted
-            @SuppressLint("MissingPermission") NetworkInfo activeNetwork = cm.getActiveNetworkInfo();
             // No active network (offline, airplane mode): the data is still collected.
-            return activeNetwork != null ? activeNetwork.getTypeName() : "";
+            return GleapActiveNetwork.typeName(cm);
 
         } else {
             return "";

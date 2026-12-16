@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+Changed: no behaviour change; the notification stack's width, the online check and the network type in device data no longer use the deprecated `Display.getMetrics` and `ConnectivityManager.getActiveNetworkInfo` where newer Android versions give the same answer.
+
 ## 19.12.0
 All Gleap SDKs now share one version number; this release follows 19.5.1.
 

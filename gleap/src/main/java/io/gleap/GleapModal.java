@@ -9,7 +9,6 @@ import android.graphics.Insets;
 import android.graphics.Outline;
 import android.net.http.SslError;
 import android.os.Build;
-import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -219,9 +218,7 @@ class GleapModal {
             insetTopPx  = insets.top;
             insetBotPx  = insets.bottom;
         } else {
-            DisplayMetrics dm = new DisplayMetrics();
-            parentActivity.getWindowManager().getDefaultDisplay().getMetrics(dm);
-            screenHeightPx = dm.heightPixels;
+            screenHeightPx = GleapWindowSize.legacyDisplayMetrics(parentActivity).heightPixels;
         }
 
         int safeAreaAdjusted = screenHeightPx - insetTopPx - insetBotPx - marginPx;
