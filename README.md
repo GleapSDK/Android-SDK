@@ -28,7 +28,7 @@ dependencies {
 dependencies {
 ...
 
-implementation group: 'io.gleap', name: 'gleap-android-sdk', version: '19.5.1'
+implementation group: 'io.gleap', name: 'gleap-android-sdk', version: '19.12.0'
 }
 ```
 
@@ -171,7 +171,7 @@ if (link != null) {
 
 Releases are published to Maven Central (`io.gleap:gleap-android-sdk`) by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 
-1. Bump `VERSION_NAME` (and `VERSION_CODE`) in `gradle.properties` and add a `## X.Y.Z` section to `CHANGELOG.md`; merge to `master`.
+1. Bump `VERSION_NAME` (and `VERSION_CODE`) in `gradle.properties` and the version in the install snippet of this README, and add a `## X.Y.Z` section to `CHANGELOG.md`; merge to `master`. All Gleap SDKs share one version number.
 2. Tag the merged commit with the plain version (no `v`) and push the tag:
    ```
    git tag X.Y.Z && git push origin X.Y.Z

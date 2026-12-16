@@ -462,6 +462,7 @@ public class Gleap implements iGleap {
      * @author Gleap
      */
     @Override
+    @Deprecated
     public void identifyUser(String id) {
         try {
             if (GleapSessionController.getInstance() != null) {
@@ -485,6 +486,7 @@ public class Gleap implements iGleap {
      * @author Gleap
      */
     @Override
+    @Deprecated
     public void identifyUser(String id, GleapSessionProperties gleapSessionProperties) {
         try {
             if (GleapSessionController.getInstance() != null) {
@@ -498,6 +500,7 @@ public class Gleap implements iGleap {
     }
 
     @Override
+    @Deprecated
     public void identifyUser(String id, GleapSessionProperties gleapSessionProperties, JSONObject customData) {
         try {
             if (GleapSessionController.getInstance() != null) {

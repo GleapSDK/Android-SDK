@@ -226,6 +226,7 @@ interface iGleap {
      * @author Gleap
      * @deprecated use {@link #identifyContact(String)} instead.
      */
+    @Deprecated
     void identifyUser(String id);
 
     /**
@@ -235,6 +236,7 @@ interface iGleap {
      * @author Gleap
      * @deprecated use {@link #identifyContact(String, GleapSessionProperties)} instead.
      */
+    @Deprecated
     void identifyUser(String id, GleapSessionProperties gleapSessionProperties);
 
     /**
@@ -244,6 +246,7 @@ interface iGleap {
      * @author Gleap
      * @deprecated use {@link #identifyContact(String, GleapSessionProperties)} instead.
      */
+    @Deprecated
     void identifyUser(String id, GleapSessionProperties gleapSessionProperties, JSONObject customData);
 
     /**

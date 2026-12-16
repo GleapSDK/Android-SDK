@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 19.12.0
+All Gleap SDKs now share one version number; this release follows 19.5.1.
+
+`identifyUser` (all three overloads) now carries `@Deprecated`, so the compiler points to `identifyContact`; it was deprecated in the documentation only. It keeps working.
+
 App version on the contact. Session start and a session the Messenger hands over now also send the app's version and build (`app: { version, build }` from the package's `versionName` and version code), so audience rules in the dashboard can target contacts by the app version they run ("App version newer than 2.9.0"). Identify does not send it. Nothing else changes for the app; servers that do not know the field ignore it.
 
 Reply buttons under a chat message's notification. When the server sends buttons with a proactive chat message (`data.buttons`, up to three), the in-app notification card shows them as a row of pills under its box, aligned to the launcher's side and wrapping when they do not fit. `close` removes the card, `link` opens its http(s) URL (through the app's link handler when one is set) and removes the card, `reply` and `workflow` dim the buttons, post the answer (`POST /v3/shared/outbound-buttons/answer` with the conversation's share token and the button id, 8 second timeout) and then remove the card and open the conversation, also when the answer failed. Entries without an id, a label or a known action are ignored, as are links without an http(s) URL and replies without a conversation. A tap on a button never also opens the card. An answer that returns after a logout is dropped: it never opens the previous contact's conversation.
