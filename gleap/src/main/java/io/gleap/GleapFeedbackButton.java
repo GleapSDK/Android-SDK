@@ -168,7 +168,11 @@ class GleapFeedbackButton {
             notificationCountTextView.setGravity(Gravity.CENTER);
             notificationCountTextView.setVisibility(View.GONE);
             notificationCountTextView.bringToFront();
-            container.addView(notificationCountTextView, convertDpToPixel(18, local), convertDpToPixel(18, local));
+            // In the button's top right corner, as on the web and on iOS.
+            ConstraintLayout.LayoutParams badgeParams = new ConstraintLayout.LayoutParams(convertDpToPixel(18, local), convertDpToPixel(18, local));
+            badgeParams.topToTop = ConstraintLayout.LayoutParams.PARENT_ID;
+            badgeParams.rightToRight = ConstraintLayout.LayoutParams.PARENT_ID;
+            container.addView(notificationCountTextView, badgeParams);
 
             if (fabIcon == null) {
                 GleapImageLoader.loadRound(GleapConfig.getInstance().getButtonLogo(), imageButton, new GleapImageLoaded() {
