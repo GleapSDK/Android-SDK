@@ -197,4 +197,13 @@ final class GleapNotificationReplyButtons {
         Object preview = data != null ? data.opt("previewText") : null;
         return preview instanceof String ? ((String) preview).trim() : "";
     }
+
+    /**
+     * Whether an answer sent as the session {@code sentAs} (its id, null without a session)
+     * still belongs to the session {@code current}: false after a logout or when another
+     * contact signed in.
+     */
+    static boolean sameContact(String sentAs, String current) {
+        throw new UnsupportedOperationException("not implemented");
+    }
 }
