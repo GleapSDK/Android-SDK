@@ -45,8 +45,8 @@ class PhoneMeta {
     private static String bundleID;
     private static String systemName;
     private static String systemVersion;
-    private static volatile String buildVersionNumber;
-    private static volatile String releaseVersionNumber;
+    private static String buildVersionNumber;
+    private static String releaseVersionNumber;
     private static final String sdkVersion = BuildConfig.VERSION_NAME;
     private static volatile String[] envDataPropsToIgnore = new String[0];
     private static volatile boolean envDataDisabled = false;
@@ -55,16 +55,6 @@ class PhoneMeta {
         startTime = new Date().getTime();
         this.context = context;
         getPhoneMeta();
-    }
-
-    /** The app's versionName, null before initialization or without a package manager. */
-    static String getReleaseVersionNumber() {
-        return releaseVersionNumber;
-    }
-
-    /** The app's versionCode, null before initialization or without a package manager. */
-    static String getBuildVersionNumber() {
-        return buildVersionNumber;
     }
 
     static void setEnvDataPropsToIgnore(String[] propsToIgnore) {
