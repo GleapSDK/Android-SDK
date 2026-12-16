@@ -204,6 +204,6 @@ final class GleapNotificationReplyButtons {
      * contact signed in.
      */
     static boolean sameContact(String sentAs, String current) {
-        throw new UnsupportedOperationException("not implemented");
+        return sentAs == null ? current == null : sentAs.equals(current);
     }
 }
