@@ -12,8 +12,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * The app's version and build (versionName and versionCode), sent with session start, the session
- * handover and identify so audience rules in the dashboard can target contacts by app version.
+ * The app's version and build (versionName and versionCode), sent with session start and the
+ * session handover so audience rules in the dashboard can target contacts by app version.
  */
 final class GleapAppInfo {
     // Read once: the version cannot change while the process runs.

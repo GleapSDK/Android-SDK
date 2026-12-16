@@ -117,13 +117,9 @@ public class GleapIdentifyService extends AsyncTask<Void, Void, Integer> {
             // Get payload to send.
             JSONObject jsonObject = pendingAction.getJSONPayload();
             
-            // Add platform, deviceType and the app's version
+            // Add platform and deviceType
             jsonObject.put("platform", "android");
             jsonObject.put("deviceType", GleapHelper.getDeviceType());
-            // A custom data key "app" is the app's own attribute and stays as it is.
-            if (!jsonObject.has("app")) {
-                jsonObject.put("app", GleapAppInfo.current());
-            }
             // setSessionDuration: caps the grant's lifetime (ms).
             long sessionDuration = GleapConfig.getInstance().getSessionDuration();
             if (sessionDuration > 0) {
