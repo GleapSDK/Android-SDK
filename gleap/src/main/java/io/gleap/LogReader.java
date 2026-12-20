@@ -27,11 +27,24 @@ import java.util.regex.Pattern;
  */
 class LogReader {
     static final int MAX_CUSTOM_LOGS = 500;
+    static final int MAX_ATTACHED_LOGS = 500;
     static final int LOGCAT_LINES = 500;
+    static final long LOGCAT_TIMEOUT_MS = 2000;
     static final int MAX_LOG_LENGTH = 1000;
     static final int MAX_ERROR_LOG_LENGTH = 5000;
     static final String TRUNCATED_MARKER = "… [truncated]";
+    private static final String REDACTED = GleapNetworkLogSanitizer.REDACTED;
     private static final long ONE_DAY_MS = 24L * 60 * 60 * 1000;
+
+    // Lightweight secret scrubbing for logcat and console logs.
+    private static final Pattern BEARER_PATTERN = Pattern.compile(
+            "(?i)\\b(Bearer|Basic)\\s+[A-Za-z0-9\\-._~+/]+=*");
+    private static final Pattern JWT_PATTERN = Pattern.compile(
+            "\\beyJ[A-Za-z0-9_-]{6,}\\.eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]*");
+    private static final Pattern HEADER_SECRET_PATTERN = Pattern.compile(
+            "(?i)\\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-access-token|api-token|gleap-hash|gleap-grant|x-file-session)(\\s*:\\s*)([^\\r\\n,;]+)");
+    private static final Pattern KV_SECRET_PATTERN = Pattern.compile(
+            "(?i)\\b(api_?key|password|passwd|secret|access_token|refresh_token|id_token|client_secret)(\\s*[:=]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s&,;)}\\]\"']+)");
 
     // threadtime: "09-27 10:00:00.123  1234  1256 E Tag     : message"
     private static final Pattern THREADTIME = Pattern.compile(
@@ -71,17 +84,7 @@ class LogReader {
                 command.add("--pid=" + pid);
             }
             process = new ProcessBuilder(command).redirectErrorStream(true).start();
-
-            List<String> lines = new ArrayList<>();
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), Charset.forName("UTF-8")));
-            try {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    lines.add(line);
-                }
-            } finally {
-                reader.close();
-            }
+            List<String> lines = readLinesFromProcess(process, LOGCAT_TIMEOUT_MS);
 
             long now = System.currentTimeMillis();
             TimeZone timeZone = TimeZone.getDefault();
@@ -92,15 +95,69 @@ class LogReader {
                 }
             }
         } catch (Throwable ignore) {
+            // Logcat may be unavailable or denied on restricted devices.
         } finally {
-            if (process != null) {
-                try {
-                    process.destroy();
-                } catch (Throwable ignore) {
-                }
-            }
+            destroyProcess(process);
         }
         return logs;
+    }
+
+    static List<String> readLinesFromProcess(final Process process, long timeoutMs) {
+        final List<String> lines = new ArrayList<>();
+        Thread readerThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                BufferedReader reader = null;
+                try {
+                    reader = new BufferedReader(new InputStreamReader(process.getInputStream(), Charset.forName("UTF-8")));
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        synchronized (lines) {
+                            lines.add(line);
+                        }
+                    }
+                } catch (Throwable ignore) {
+                    // Process was destroyed on timeout or stream closed.
+                } finally {
+                    if (reader != null) {
+                        try {
+                            reader.close();
+                        } catch (Throwable ignore) {
+                            // Ignore stream close errors.
+                        }
+                    }
+                }
+            }
+        }, "gleap-logcat-reader");
+        readerThread.setDaemon(true);
+        readerThread.start();
+        try {
+            readerThread.join(timeoutMs);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (readerThread.isAlive()) {
+            GleapLog.w("logcat timed out after " + timeoutMs + " ms");
+            destroyProcess(process);
+            readerThread.interrupt();
+        }
+        synchronized (lines) {
+            return new ArrayList<>(lines);
+        }
+    }
+
+    private static void destroyProcess(Process process) {
+        if (process == null) {
+            return;
+        }
+        try {
+            process.destroy();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && process.isAlive()) {
+                process.destroyForcibly();
+            }
+        } catch (Throwable ignore) {
+            // Ignore process teardown errors.
+        }
     }
 
     /**
@@ -165,6 +222,29 @@ class LogReader {
     }
 
     /**
+     * Masks obvious credentials (Bearer/Basic tokens, JWTs, Authorization/Cookie headers and
+     * common secret key=value pairs) in log text.
+     */
+    static String scrubSecrets(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        String scrubbed = JWT_PATTERN.matcher(text).replaceAll(Matcher.quoteReplacement(REDACTED));
+        scrubbed = BEARER_PATTERN.matcher(scrubbed).replaceAll("$1 " + Matcher.quoteReplacement(REDACTED));
+        scrubbed = HEADER_SECRET_PATTERN.matcher(scrubbed).replaceAll("$1$2" + Matcher.quoteReplacement(REDACTED));
+        scrubbed = KV_SECRET_PATTERN.matcher(scrubbed).replaceAll("$1$2" + Matcher.quoteReplacement(REDACTED));
+        return scrubbed;
+    }
+
+    /**
+     * Scrubs secrets and keeps a log at most 1000 characters long (5000 for errors), including the
+     * truncation marker.
+     */
+    static String sanitizeLog(String log, String priority) {
+        return capLog(scrubSecrets(log), priority);
+    }
+
+    /**
      * Keeps a log at most 1000 characters long (5000 for errors), including the truncation marker.
      */
     static String capLog(String log, String priority) {
@@ -193,17 +273,20 @@ class LogReader {
     }
 
     /**
-     * Replaces the attached console logs with copies of the given entries (objects only).
+     * Replaces the attached console logs with copies of the newest {@link #MAX_ATTACHED_LOGS}
+     * entries (objects only).
      */
     void attachLogs(JSONArray logs) {
         JSONArray attached = new JSONArray();
         if (logs != null) {
-            for (int i = 0; i < logs.length(); i++) {
+            int start = Math.max(0, logs.length() - MAX_ATTACHED_LOGS);
+            for (int i = start; i < logs.length(); i++) {
                 Object entry = logs.opt(i);
                 if (entry instanceof JSONObject) {
                     try {
                         attached.put(GleapNetworkLogSanitizer.deepCopy(entry));
                     } catch (Exception ignore) {
+                        // Skip attached log entries that cannot be deep-copied.
                     }
                 }
             }
@@ -242,7 +325,7 @@ class LogReader {
                 JSONObject copy = (JSONObject) GleapNetworkLogSanitizer.deepCopy(entry);
                 Object log = copy.opt("log");
                 if (log instanceof String) {
-                    copy.put("log", capLog((String) log, copy.optString("priority")));
+                    copy.put("log", sanitizeLog((String) log, copy.optString("priority")));
                 }
                 long time = Long.MAX_VALUE;
                 Object date = copy.opt("date");

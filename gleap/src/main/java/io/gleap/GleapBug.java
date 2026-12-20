@@ -30,9 +30,11 @@ class GleapBug {
     private String type = "";
     private Bitmap screenshot;
     private Replay replay;
+    private final Object customDataLock = new Object();
+    private final Object ticketAttributesLock = new Object();
     private JSONObject ticketAttributes;
     private JSONObject customData;
-    private JSONObject data;
+    private volatile JSONObject data;
     private String spamToken;
     private String outboundId;
     private String[] tags;
@@ -99,11 +101,36 @@ class GleapBug {
     }
 
     public JSONObject getCustomData() {
-        return customData;
+        synchronized (customDataLock) {
+            return copyJsonObject(customData);
+        }
     }
 
     public JSONObject getTicketAttributes() {
-        return ticketAttributes;
+        synchronized (ticketAttributesLock) {
+            return copyJsonObject(ticketAttributes);
+        }
+    }
+
+    private static JSONObject copyJsonObject(JSONObject source) {
+        if (source == null) {
+            return new JSONObject();
+        }
+        try {
+            return (JSONObject) GleapNetworkLogSanitizer.deepCopy(source);
+        } catch (Exception ignore) {
+            // Fall back to a shallow copy if deep copy fails on an unexpected value.
+            JSONObject shallow = new JSONObject();
+            for (Iterator<String> keys = source.keys(); keys.hasNext(); ) {
+                String key = keys.next();
+                try {
+                    shallow.put(key, source.opt(key));
+                } catch (JSONException ignored) {
+                    // Skip uncopyable key.
+                }
+            }
+            return shallow;
+        }
     }
 
     /**
@@ -116,59 +143,84 @@ class GleapBug {
             return;
         }
         JSONObject copy = (JSONObject) GleapNetworkLogSanitizer.deepCopy(customData);
-        for (Iterator<String> keys = copy.keys(); keys.hasNext(); ) {
-            String key = keys.next();
-            this.customData.put(key, copy.get(key));
+        synchronized (customDataLock) {
+            for (Iterator<String> keys = copy.keys(); keys.hasNext(); ) {
+                String key = keys.next();
+                this.customData.put(key, copy.get(key));
+            }
         }
     }
 
     public void setTicketAttribute(String key, Object value) throws JSONException {
-        this.ticketAttributes.put(key, value);
+        synchronized (ticketAttributesLock) {
+            this.ticketAttributes.put(key, value);
+        }
     }
 
     public void setTicketAttribute(String key, int value) throws JSONException {
-        this.ticketAttributes.put(key, value);
+        synchronized (ticketAttributesLock) {
+            this.ticketAttributes.put(key, value);
+        }
     }
 
     public void setTicketAttribute(String key, double value) throws JSONException {
-        this.ticketAttributes.put(key, value);
+        synchronized (ticketAttributesLock) {
+            this.ticketAttributes.put(key, value);
+        }
     }
 
     public void setTicketAttribute(String key, long value) throws JSONException {
-        this.ticketAttributes.put(key, value);
+        synchronized (ticketAttributesLock) {
+            this.ticketAttributes.put(key, value);
+        }
     }
 
     public void setTicketAttribute(String key, boolean value) throws JSONException {
-        this.ticketAttributes.put(key, value);
+        synchronized (ticketAttributesLock) {
+            this.ticketAttributes.put(key, value);
+        }
     }
 
     public void unsetTicketAttribute(String key) {
-        this.ticketAttributes.remove(key);
+        synchronized (ticketAttributesLock) {
+            this.ticketAttributes.remove(key);
+        }
     }
 
     public void clearTicketAttributes() {
-        this.ticketAttributes = new JSONObject();
+        synchronized (ticketAttributesLock) {
+            this.ticketAttributes = new JSONObject();
+        }
     }
 
     public void setCustomData(String key, String value) {
-        if(key != null && value != null) {
-            try {
-                this.customData.put(key, value);
-            } catch (Exception e) {
+        if (key != null && value != null) {
+            synchronized (customDataLock) {
+                try {
+                    this.customData.put(key, value);
+                } catch (Exception e) {
+                    // Ignore invalid JSON key/value.
+                }
             }
         }
     }
 
     public void removeCustomData(String key) {
-        if(key != null) {
-            try {
-                this.customData.remove(key);
-            }catch (Exception ex){}
+        if (key != null) {
+            synchronized (customDataLock) {
+                try {
+                    this.customData.remove(key);
+                } catch (Exception ex) {
+                    // Ignore removal error.
+                }
+            }
         }
     }
 
     public void clearCustomData() {
-        this.customData = new JSONObject();
+        synchronized (customDataLock) {
+            this.customData = new JSONObject();
+        }
     }
 
     public APPLICATIONTYPE getApplicationType() {
@@ -253,32 +305,35 @@ class GleapBug {
     }
 
     public JSONObject mergeJSONObjects(JSONObject json1, JSONObject json2) throws JSONException {
-        // Create a new JSONObject to store the merged result
         JSONObject merged = new JSONObject();
 
-        // Iterate over the keys of json1 and copy them to the merged object
-        Iterator<String> keys = json1.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            merged.put(key, json1.get(key));
+        if (json1 != null) {
+            Iterator<String> keys = json1.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                merged.put(key, json1.get(key));
+            }
         }
 
-        // Iterate over the keys of json2 and copy them to the merged object, possibly overwriting values
-        keys = json2.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            merged.put(key, json2.get(key));
+        if (json2 != null) {
+            Iterator<String> keys = json2.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                merged.put(key, json2.get(key));
+            }
         }
 
         return merged;
     }
 
     public JSONObject getData() {
+        JSONObject attributesSnapshot = getTicketAttributes();
         try {
-            return this.mergeJSONObjects(this.data, this.ticketAttributes);
-        } catch (Exception exp) {}
-
-        return this.data;
+            return this.mergeJSONObjects(this.data, attributesSnapshot);
+        } catch (Exception exp) {
+            // Fall back to base form data if merge fails unexpectedly.
+            return this.data;
+        }
     }
 
     public void logEvent(String name, JSONObject data) {

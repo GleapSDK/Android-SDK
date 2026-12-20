@@ -136,7 +136,7 @@ class GleapImageLoader {
                         }
                     });
                 } catch (Exception e) {
-                    GleapLog.w("Could not load the image " + url, e);
+                    GleapLog.w("Could not load remote image", e);
                 }
             }
         });

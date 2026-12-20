@@ -16,10 +16,15 @@ import javax.net.ssl.HttpsURLConnection;
 class GleapHttpInterceptor {
 
     /**
-     * Logs a request described by the caller.
+     * Logs a request described by the caller, masking credential headers at record time.
      */
     public static void log(String urlConnection, RequestType requestType, int status, int duration, JSONObject request, JSONObject response) {
-        Networklog networklog = new Networklog(urlConnection, requestType, status, duration, request, response);
+        if (GleapNetworkLogSanitizer.isBlacklistedByConfig(urlConnection)) {
+            return;
+        }
+        JSONObject safeRequest = GleapNetworkLogSanitizer.maskCredentialHeadersCopy(request);
+        JSONObject safeResponse = GleapNetworkLogSanitizer.maskCredentialHeadersCopy(response);
+        Networklog networklog = new Networklog(urlConnection, requestType, status, duration, safeRequest, safeResponse);
         GleapBug.getInstance().addRequest(networklog);
     }
 
@@ -42,6 +47,10 @@ class GleapHttpInterceptor {
             return;
         }
         try {
+            String url = connection.getURL().toString();
+            if (GleapNetworkLogSanitizer.isBlacklistedByConfig(url)) {
+                return;
+            }
             Map<String, List<String>> fields = connection.getHeaderFields();
             long sentMillis = headerMillis(fields, "X-Android-Sent-Millis");
             long receivedMillis = headerMillis(fields, "X-Android-Received-Millis");

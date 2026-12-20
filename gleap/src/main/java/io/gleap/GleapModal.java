@@ -29,6 +29,8 @@ import androidx.cardview.widget.CardView;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.lang.ref.WeakReference;
+
 /**
  * Gleap modal that shows a WebView inside a rounded CardView.
  * <p>
@@ -42,7 +44,7 @@ class GleapModal {
     // ------------------------------------------------------------------
     // Fields
     // ------------------------------------------------------------------
-    private final Activity parentActivity;
+    private final WeakReference<Activity> parentActivityRef;
     private JSONObject modalData;
     private final String modalUrl = GleapConfig.getInstance().getModalUrl();
     private WebView webView;
@@ -59,7 +61,7 @@ class GleapModal {
     // ------------------------------------------------------------------
     GleapModal(JSONObject data, Activity activity) {
         this.modalData = data;
-        this.parentActivity = activity;
+        this.parentActivityRef = new WeakReference<>(activity);
         this.backdrop = buildBackdrop();
     }
 
@@ -67,6 +69,8 @@ class GleapModal {
 
     void clearComponent() {
         if (webView != null) {
+            webView.removeJavascriptInterface("GleapModalJSBridge");
+            webView.stopLoading();
             webView.clearHistory();
             webView.clearCache(true);
             webView.onPause();
@@ -75,14 +79,25 @@ class GleapModal {
         }
         backdrop = null;
         webView  = null;
+        cardView = null;
+        clipper = null;
         modalData = null;
+        parentActivityRef.clear();
+    }
+
+    private boolean isTrustedModalPage() {
+        return webView != null && GleapCapture.sameOrigin(webView.getUrl(), modalUrl);
     }
 
     // ------------------------------------------------------------------
     // Construction helpers
     // ------------------------------------------------------------------
     private LinearLayout buildBackdrop() {
-        LinearLayout container = new LinearLayout(parentActivity);
+        final Activity activity = parentActivityRef.get();
+        if (activity == null) {
+            return null;
+        }
+        LinearLayout container = new LinearLayout(activity);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setGravity(Gravity.CENTER);
         container.setLayoutParams(new LinearLayout.LayoutParams(
@@ -96,31 +111,37 @@ class GleapModal {
         container.setOnClickListener(v -> {
             // Check if we need to restore background and feedback button visibility
             boolean canCloseModal = true;
-            
+
             try {
                 if (this.modalData != null) {
                     canCloseModal = modalData.optBoolean("showCloseButton", true);
                 }
             } catch (Exception e) {
-                // Default to false if there's an error
+                // Default to true if modalData cannot be read.
             }
-            
+
             if (canCloseModal) {
                 GleapOverlayManager.getInstance().destroyModal(true, false);
             }
         });
 
-        parentActivity.runOnUiThread(() -> buildCard(container));
+        activity.runOnUiThread(() -> buildCard(container));
         return container;
     }
 
     private void buildCard(LinearLayout container) {
+        Activity activity = parentActivityRef.get();
+        if (activity == null || activity.isFinishing()) {
+            return;
+        }
         // ---------------- WebView --------------------------------------
-        webView = new WebView(parentActivity);
+        webView = new WebView(activity);
         webView.setBackgroundColor(Color.TRANSPARENT);
 
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
         s.setLoadWithOverviewMode(false);
         s.setUseWideViewPort(false);
         s.setBuiltInZoomControls(false);
@@ -134,8 +155,8 @@ class GleapModal {
         webView.loadUrl(modalUrl);
 
         // ---------------- Clipper (FrameLayout) ------------------------
-        clipper = new FrameLayout(parentActivity);
-        float radiusPx = convertDpToPixel(20, parentActivity);
+        clipper = new FrameLayout(activity);
+        float radiusPx = convertDpToPixel(20, activity);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             clipper.setClipToOutline(true);
@@ -146,7 +167,7 @@ class GleapModal {
             });
         }
 
-        maxAllowedHeightPx = calcMaxAllowedHeight();
+        maxAllowedHeightPx = calcMaxAllowedHeight(activity);
 
         FrameLayout.LayoutParams clipLP = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, maxAllowedHeightPx);
@@ -157,20 +178,20 @@ class GleapModal {
         clipper.addView(webView);
 
         // ---------------- CardView -------------------------------------
-        cardView = new CardView(parentActivity);
+        cardView = new CardView(activity);
         cardView.setCardBackgroundColor(Color.WHITE);
         cardView.setRadius(radiusPx);
-        cardView.setCardElevation(convertDpToPixel(8, parentActivity));
+        cardView.setCardElevation(convertDpToPixel(8, activity));
         cardView.setPreventCornerOverlap(false);   // no extra inner padding
         cardView.setUseCompatPadding(false);       // **FIX** – removes extra padding
         cardView.setClickable(true);
         cardView.addView(clipper);
 
-        boolean landscape = isLandscape();
+        boolean landscape = isLandscape(activity);
         LinearLayout.LayoutParams cardLP = new LinearLayout.LayoutParams(
-                landscape ? convertDpToPixel(MAX_LANDSCAPE_WIDTH_DP, parentActivity) : ViewGroup.LayoutParams.MATCH_PARENT,
+                landscape ? convertDpToPixel(MAX_LANDSCAPE_WIDTH_DP, activity) : ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        int m = convertDpToPixel(20, parentActivity);
+        int m = convertDpToPixel(20, activity);
         cardLP.setMargins(m, m, m, m);
         cardLP.gravity = Gravity.CENTER;
         cardView.setLayoutParams(cardLP);
@@ -182,34 +203,37 @@ class GleapModal {
     // Orientation adjustments
     // ------------------------------------------------------------------
     void adjustForOrientation() {
-        if (cardView == null) return;
+        Activity activity = parentActivityRef.get();
+        if (activity == null || cardView == null || clipper == null) {
+            return;
+        }
 
-        boolean landscape = isLandscape();
+        boolean landscape = isLandscape(activity);
         LinearLayout.LayoutParams cardLP = (LinearLayout.LayoutParams) cardView.getLayoutParams();
-        cardLP.width = landscape ? convertDpToPixel(MAX_LANDSCAPE_WIDTH_DP, parentActivity) : ViewGroup.LayoutParams.MATCH_PARENT;
+        cardLP.width = landscape ? convertDpToPixel(MAX_LANDSCAPE_WIDTH_DP, activity) : ViewGroup.LayoutParams.MATCH_PARENT;
         cardView.setLayoutParams(cardLP);
 
-        maxAllowedHeightPx = calcMaxAllowedHeight();
+        maxAllowedHeightPx = calcMaxAllowedHeight(activity);
         ViewGroup.LayoutParams clipLP = clipper.getLayoutParams();
         clipLP.height = Math.min(clipLP.height, maxAllowedHeightPx);
         clipper.setLayoutParams(clipLP);
         clipper.invalidateOutline();
     }
 
-    private boolean isLandscape() {
-        return parentActivity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    private static boolean isLandscape(Activity activity) {
+        return activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
-    private int calcMaxAllowedHeight() {
+    private int calcMaxAllowedHeight(Activity activity) {
         // CardView margins we added in buildCard() → 20 dp top + 20 dp bottom
-        final int marginPx = convertDpToPixel(20, parentActivity) * 2;
+        final int marginPx = convertDpToPixel(20, activity) * 2;
 
         int screenHeightPx;      // full window height in pixels
         int insetTopPx  = 30;     // status-bar or cut-out
         int insetBotPx  = 30;     // nav-bar / gesture area
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowMetrics metrics = parentActivity.getWindowManager()
+            WindowMetrics metrics = activity.getWindowManager()
                     .getCurrentWindowMetrics();
             screenHeightPx = metrics.getBounds().height();
 
@@ -220,7 +244,7 @@ class GleapModal {
             insetBotPx  = insets.bottom;
         } else {
             DisplayMetrics dm = new DisplayMetrics();
-            parentActivity.getWindowManager().getDefaultDisplay().getMetrics(dm);
+            activity.getWindowManager().getDefaultDisplay().getMetrics(dm);
             screenHeightPx = dm.heightPixels;
         }
 
@@ -237,11 +261,18 @@ class GleapModal {
     // ------------------------------------------------------------------
     private class GleapModalJSBridge {
         @JavascriptInterface public void gleapModalCallback(String raw) {
-            if (parentActivity == null) return;
-            parentActivity.runOnUiThread(() -> handleCallback(raw));
+            Activity activity = parentActivityRef.get();
+            if (activity == null) {
+                return;
+            }
+            activity.runOnUiThread(() -> handleCallback(raw));
         }
 
         private void handleCallback(String raw) {
+            if (!isTrustedModalPage()) {
+                GleapLog.w("Ignored modal bridge message from an untrusted page");
+                return;
+            }
             try {
                 JSONObject cb = new JSONObject(raw);
                 switch (cb.getString("name")) {
@@ -257,6 +288,7 @@ class GleapModal {
                     case "show-checklist":     Gleap.getInstance().openChecklist(cb.getJSONObject("data").getString("checklistId"), true); break;
                     case "show-help-article":  Gleap.getInstance().openHelpCenterArticle(cb.getJSONObject("data").getString("articleId"), true); break;
                     case "modal-height":       updateMinHeight(cb.getJSONObject("data").getInt("height")); break;
+                    default: break;
                 }
             } catch (Exception e) {
                 GleapLog.w("Could not handle the modal message", e);
@@ -264,9 +296,16 @@ class GleapModal {
         }
 
         private void updateMinHeight(int requestedDp) {
-            int requestedPx = convertDpToPixel(requestedDp, parentActivity);
+            Activity activity = parentActivityRef.get();
+            if (activity == null || clipper == null) {
+                return;
+            }
+            int requestedPx = convertDpToPixel(requestedDp, activity);
             int newHeight = Math.min(requestedPx, maxAllowedHeightPx);
             ViewGroup.LayoutParams lp = clipper.getLayoutParams();
+            if (lp == null) {
+                return;
+            }
             lp.height = newHeight;
             clipper.setLayoutParams(lp);
             clipper.invalidateOutline();
@@ -306,20 +345,25 @@ class GleapModal {
     // WebView helpers
     // ------------------------------------------------------------------
     private void sendModalData() {
-        try { 
+        if (modalData == null) {
+            return;
+        }
+        try {
             // Get config values with fallbacks
             String primaryColor = GleapConfig.getInstance().getColor() != null ? GleapConfig.getInstance().getColor() : "#485BFF";
             String backgroundColor = GleapConfig.getInstance().getBackgroundColor() != null ? GleapConfig.getInstance().getBackgroundColor() : "#FFFFFF";
-            
+
             // Create a copy of modalData to avoid modifying the original
             JSONObject dataToSend = new JSONObject(modalData.toString());
 
             // Add the color fields at the root level
             dataToSend.put("primaryColor", primaryColor);
             dataToSend.put("backgroundColor", backgroundColor);
-            
-            sendMessage(generateGleapMessage("modal-data", dataToSend)); 
-        } catch (Exception ignored) {}
+
+            sendMessage(generateGleapMessage("modal-data", dataToSend));
+        } catch (Exception ignored) {
+            // Ignore malformed modal payload when building the bridge message.
+        }
     }
 
     /**
@@ -347,7 +391,7 @@ class GleapModal {
     // ------------------------------------------------------------------
     private class GleapModalWebViewClient extends WebViewClient {
         @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
-            return GleapExternalLinks.openOutside(parentActivity, url, modalUrl);
+            return GleapExternalLinks.openOutside(parentActivityRef.get(), url, modalUrl);
         }
 
         @Override public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {

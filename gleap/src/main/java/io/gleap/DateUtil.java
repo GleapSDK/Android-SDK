@@ -7,19 +7,25 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
-class DateUtil {
+final class DateUtil {
+    private static final TimeZone UTC = TimeZone.getTimeZone("UTC");
+    private static final ThreadLocal<DateFormat> ISO_FORMAT = new ThreadLocal<DateFormat>() {
+        @Override
+        protected DateFormat initialValue() {
+            SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ENGLISH);
+            df.setTimeZone(UTC);
+            return df;
+        }
+    };
 
-    public static Date stringToDate(String date) throws ParseException {
-        TimeZone tz = TimeZone.getTimeZone("UTC");
-        DateFormat df = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ENGLISH); // Quoted "Z" to indicate UTC, no timezone offset
-        df.setTimeZone(tz);
-        return df.parse(date);
+    private DateUtil() {
     }
 
-    public static String dateToString(Date date){
-        TimeZone tz = TimeZone.getTimeZone("UTC");
-        DateFormat df = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ENGLISH); // Quoted "Z" to indicate UTC, no timezone offset
-        df.setTimeZone(tz);
-        return df.format(date);
+    public static Date stringToDate(String date) throws ParseException {
+        return ISO_FORMAT.get().parse(date);
+    }
+
+    public static String dateToString(Date date) {
+        return ISO_FORMAT.get().format(date);
     }
 }

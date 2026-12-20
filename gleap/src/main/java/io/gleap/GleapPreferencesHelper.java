@@ -9,6 +9,8 @@ import android.util.Base64;
 
 import java.nio.ByteBuffer;
 import java.security.KeyStore;
+import java.util.HashMap;
+import java.util.Map;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -95,8 +97,11 @@ class GleapPreferencesHelper implements KeyValueStore {
     private final SharedPreferences prefs;
     // null: no usable key, values are stored as plain text.
     private final ValueCipher cipher;
+    // In-memory fallback if encryption fails when a cipher is configured: never write plaintext
+    // to disk (which decrypt() would also fail to read back).
+    private final Map<String, String> memoryFallback = new HashMap<>();
 
-    private static GleapPreferencesHelper instance;
+    private static volatile GleapPreferencesHelper instance;
 
     private GleapPreferencesHelper(Context context) {
         this(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), keystoreCipher());
@@ -147,12 +152,26 @@ class GleapPreferencesHelper implements KeyValueStore {
 
             @Override
             public void remove(String key) {
-                store().remove(key);
+                GleapPreferencesHelper current = instance;
+                if (current != null) {
+                    current.remove(key);
+                } else {
+                    context.getApplicationContext()
+                            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit().remove(key).apply();
+                }
             }
 
             @Override
             public void clear() {
-                store().clear();
+                GleapPreferencesHelper current = instance;
+                if (current != null) {
+                    current.clear();
+                } else {
+                    context.getApplicationContext()
+                            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit().clear().apply();
+                }
             }
         };
     }
@@ -160,22 +179,38 @@ class GleapPreferencesHelper implements KeyValueStore {
     @Override
     public void putString(String key, String value) {
         if (value == null) {
+            synchronized (memoryFallback) {
+                memoryFallback.remove(key);
+            }
             prefs.edit().remove(key).apply();
             return;
         }
         if (cipher != null) {
             try {
-                prefs.edit().putString(key, cipher.encrypt(value)).apply();
-                return;
+                String encrypted = cipher.encrypt(value);
+                synchronized (memoryFallback) {
+                    memoryFallback.remove(key);
+                }
+                prefs.edit().putString(key, encrypted).apply();
             } catch (Exception e) {
-                // Fall through to plaintext.
+                GleapLog.w("Could not encrypt stored value; keeping in memory only", e);
+                synchronized (memoryFallback) {
+                    memoryFallback.put(key, value);
+                }
+                prefs.edit().remove(key).apply();
             }
+            return;
         }
         prefs.edit().putString(key, value).apply();
     }
 
     @Override
     public String getString(String key, String defaultValue) {
+        synchronized (memoryFallback) {
+            if (memoryFallback.containsKey(key)) {
+                return memoryFallback.get(key);
+            }
+        }
         String stored = prefs.getString(key, null);
         if (stored == null) {
             return defaultValue;
@@ -211,11 +246,17 @@ class GleapPreferencesHelper implements KeyValueStore {
 
     @Override
     public void remove(String key) {
+        synchronized (memoryFallback) {
+            memoryFallback.remove(key);
+        }
         prefs.edit().remove(key).apply();
     }
 
     @Override
     public void clear() {
+        synchronized (memoryFallback) {
+            memoryFallback.clear();
+        }
         prefs.edit().clear().apply();
     }
 

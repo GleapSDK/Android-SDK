@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+Security and stability hardening across the SDK's WebViews, bridges, session storage, and lifecycle:
+- WebView bridges (`GleapWidgetBridge`, `GleapBanner`, `GleapModal`) and WebView permission requests (`GleapWebPermissions`) now verify the active page/request origin against the configured Gleap widget, banner, or modal origin. `GleapExternalLinks` uses strict same-origin matching instead of substring checks, `GleapLinkHandler` validates schemes via `GleapExternalLinks.mayOpen` with case-insensitive `gleap:` smart-link matching, and SDK WebViews disable file and content URL access (`setAllowFileAccess(false)`, `setAllowContentAccess(false)`).
+- Consumer ProGuard/R8 rules (`gleap/proguard-rules.pro`) are now packaged in the AAR to keep `@JavascriptInterface` bridge methods when host apps enable minification.
+- Encrypted storage (`GleapPreferencesHelper`) no longer falls back to writing plaintext to disk on KeyStore encryption failure (values stay in memory only). Session persistence no longer holds `GleapSessionController`'s monitor across KeyStore IPCs, and `clearIdentity()` deletes cached protected files off the main thread.
+- Fixed crashes and leaks in `GleapMainActivity`, `GleapFileChooser` (cancelling now resolves the pending upload callback), `PhoneMeta` (null/zero guards and API 28+ `getLongVersionCode()`), `GleapChatMessage`, `GleapRemoteConfig`, `GleapBanner`, `GleapModal`, `ShakeGestureDetector`, `ScreenshotGestureDetector` (filters to screenshot metadata only), and `GleapBug`.
+
+Network and console log privacy hardening:
+- `GleapNetworkLogSanitizer` now masks 16 default credential headers, strips URL userinfo, redacts default sensitive query/fragment parameters, auto-excludes custom `apiUrl`/`wsApiUrl` hosts, matches blacklists case-insensitively, and fails closed on truncated JSON objects/arrays under ignored keys.
+- `Gleap.blacklist` and `Gleap.propsToIgnore` are `volatile`, `GleapHttpInterceptor.log` masks credential headers at record time, and `NetworkBuffer` / `LogReader` cap attached entries.
+- `LogReader` enforces a 2-second timeout with process teardown on `logcat` and scrubs common secrets (Bearer/Basic tokens, JWTs, credential headers, and secret key-value pairs) from logcat and console logs.
+
+Lightweight device telemetry (zero new permissions):
+- `PhoneMeta` adds `availableRAM`, `lowMemory`, `nativeHeapMB`, `maxHeapMB`, `cpuCores`, `appCpuTimeMs`, `thermalStatus` (API 29+), `apiLevel`, `cpuAbi`, `manufacturer`, upgraded API 23+ `networkStatus` (`WIFI`/`CELLULAR`/`ETHERNET`/`VPN`/`OFFLINE`), `networkMetered`, `networkValidated`, `timezone`, and `orientation`, reads battery state in a single IPC (including wireless charging), and reports consistent free disk space. `GleapHelper.getDeviceType()` now reports `"tablet"` on devices with `smallestScreenWidthDp >= 600`.
+
+Performance and cleanup:
+- Removed redundant screenshot encode/decode round-trips in `GleapWidgetBridge` (now encoded off the main thread with `image/jpeg` MIME) and `ScreenshotUtil`, moved `PhoneMeta.getJSONObj()` off the main thread during `collect-ticket-data`, added downsampling/recycling/OOM guards in `GleapLoadingBackgroundView`, switched `DateUtil` to `ThreadLocal<DateFormat>`, and removed unused resources and the dead `GleapSessionNotInitialisedException` class.
+
 ## 19.12.0
 All Gleap SDKs now share one version number; this release follows 19.5.1.
 

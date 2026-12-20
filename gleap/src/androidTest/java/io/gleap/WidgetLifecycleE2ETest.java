@@ -7,7 +7,9 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.UiAutomation;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.os.SystemClock;
+import android.view.Surface;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -58,19 +60,33 @@ public class WidgetLifecycleE2ETest extends E2ETestBase {
         assertTrue(Gleap.getInstance().isOpened());
 
         // Rotation: handled by the widget itself (configChanges), the page stays loaded.
+        // Toggle relative to the device's initial orientation so both phones (natural portrait)
+        // and tablets (natural landscape) exercise a real orientation change.
+        final int initialOrientation = widget.getResources().getConfiguration().orientation;
+        final int toggledOrientation = initialOrientation == Configuration.ORIENTATION_LANDSCAPE
+                ? Configuration.ORIENTATION_PORTRAIT
+                : Configuration.ORIENTATION_LANDSCAPE;
+        int currentRotation = currentDisplayRotation(widget);
+        int firstRotation = (currentRotation == Surface.ROTATION_90 || currentRotation == Surface.ROTATION_270)
+                ? UiAutomation.ROTATION_FREEZE_0
+                : UiAutomation.ROTATION_FREEZE_90;
+        int secondRotation = firstRotation == UiAutomation.ROTATION_FREEZE_90
+                ? UiAutomation.ROTATION_FREEZE_0
+                : UiAutomation.ROTATION_FREEZE_90;
+
         UiAutomation automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
-        automation.setRotation(UiAutomation.ROTATION_FREEZE_90);
-        E2EEnvironment.waitUntil("the widget is in landscape", new E2EEnvironment.Condition() {
+        automation.setRotation(firstRotation);
+        E2EEnvironment.waitUntil("the widget changed orientation", new E2EEnvironment.Condition() {
             @Override
             public boolean check() {
-                return widget.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+                return widget.getResources().getConfiguration().orientation == toggledOrientation;
             }
         });
-        automation.setRotation(UiAutomation.ROTATION_FREEZE_0);
-        E2EEnvironment.waitUntil("the widget is in portrait again", new E2EEnvironment.Condition() {
+        automation.setRotation(secondRotation);
+        E2EEnvironment.waitUntil("the widget returned to its initial orientation", new E2EEnvironment.Condition() {
             @Override
             public boolean check() {
-                return widget.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+                return widget.getResources().getConfiguration().orientation == initialOrientation;
             }
         });
         assertSame("Not recreated by the rotation", widget, E2EEnvironment.widgetAlive());
@@ -127,5 +143,13 @@ public class WidgetLifecycleE2ETest extends E2ETestBase {
                         + " while the widget is still shown, and Gleap.close() "
                         + (closedByTheSdk ? "closed it" : "did not close it within 5 s"),
                 openedWhileShown && closedByTheSdk);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int currentDisplayRotation(GleapMainActivity activity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && activity.getDisplay() != null) {
+            return activity.getDisplay().getRotation();
+        }
+        return activity.getWindowManager().getDefaultDisplay().getRotation();
     }
 }

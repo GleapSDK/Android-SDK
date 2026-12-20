@@ -39,12 +39,13 @@ final class GleapProtectedFiles {
     }
 
     // A thread per download: a large file never holds back the SDK's own requests.
-    private static volatile Executor executor = new Executor() {
+    private static final Executor DEFAULT_EXECUTOR = new Executor() {
         @Override
         public void execute(Runnable command) {
             new Thread(command, "gleap-protected-file").start();
         }
     };
+    private static volatile Executor executor = DEFAULT_EXECUTOR;
     // The cache folder of the downloads, known once a widget opened: a logout deletes them.
     private static volatile File knownFolder;
 
@@ -289,13 +290,19 @@ final class GleapProtectedFiles {
     }
 
     /**
-     * Logout: the files the user opened go with them.
+     * Logout: the files the user opened go with them (off the main thread).
      */
     static void deleteDownloads() {
-        File known = knownFolder;
-        if (known != null) {
-            deleteRecursively(known);
+        final File known = knownFolder;
+        if (known == null) {
+            return;
         }
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                deleteRecursively(known);
+            }
+        });
     }
 
     private static void delete(Downloaded result) {
@@ -330,6 +337,6 @@ final class GleapProtectedFiles {
 
     // Tests only.
     static void setExecutorForTesting(Executor testExecutor) {
-        executor = testExecutor;
+        executor = testExecutor != null ? testExecutor : DEFAULT_EXECUTOR;
     }
 }

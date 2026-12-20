@@ -3,6 +3,7 @@ package io.gleap;
 import android.Manifest;
 import android.app.Activity;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.webkit.PermissionRequest;
 
@@ -46,7 +47,32 @@ final class GleapWebPermissions {
         this.activity = activity;
     }
 
+    static boolean isTrustedOrigin(String originUrl) {
+        return originUrl != null
+                && GleapCapture.sameOrigin(originUrl, GleapConfig.getInstance().getiFrameUrl());
+    }
+
+    static boolean isTrustedOrigin(Uri origin) {
+        return origin != null && isTrustedOrigin(origin.toString());
+    }
+
     void onPermissionRequest(PermissionRequest request) {
+        if (request == null) {
+            return;
+        }
+        Uri origin = request.getOrigin();
+        onPermissionRequest(request, origin != null ? origin.toString() : null);
+    }
+
+    void onPermissionRequest(PermissionRequest request, String originUrl) {
+        if (request == null) {
+            return;
+        }
+        if (!isTrustedOrigin(originUrl)) {
+            GleapLog.w("Denied WebView permission request from an untrusted origin");
+            request.deny();
+            return;
+        }
         permissionRequest = request;
         grantedWebkitPermissions.clear();
 

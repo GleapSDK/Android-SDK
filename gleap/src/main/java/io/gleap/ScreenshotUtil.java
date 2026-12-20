@@ -2,7 +2,6 @@ package io.gleap;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Rect;
@@ -15,7 +14,6 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -152,22 +150,24 @@ class ScreenshotUtil {
     }
 
     private static Bitmap getResizedBitmap(Bitmap bm) {
+        if (bm == null || bm.isRecycled()) {
+            return null;
+        }
         try {
             int width = bm.getWidth();
             int height = bm.getHeight();
+            if (width <= 0 || height <= 0) {
+                return null;
+            }
             Matrix matrix = new Matrix();
             if (isPortrait(bm)) {
                 matrix.postScale(0.7f, 0.7f);
             } else {
                 matrix.postScale(0.5f, 0.5f);
             }
-            Bitmap bitmap = Bitmap.createBitmap(
-                    bm, 0, 0, width, height, matrix, false);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            bitmap.compress(Bitmap.CompressFormat.PNG, 80, out);
-            Bitmap decoded = BitmapFactory.decodeStream(new ByteArrayInputStream(out.toByteArray()));
-            return decoded;
+            return Bitmap.createBitmap(bm, 0, 0, width, height, matrix, true);
         } catch (OutOfMemoryError | Exception error) {
+            // Return null if the device cannot allocate the scaled screenshot.
         }
         return null;
     }
@@ -267,11 +267,13 @@ class ScreenshotUtil {
     }
 
     public static String bitmapToBase64(Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) {
+            return null;
+        }
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         bitmap.compress(Bitmap.CompressFormat.JPEG, 100, baos);
         byte[] b = baos.toByteArray();
-        String imageEncoded = Base64.encodeToString(b, Base64.NO_WRAP);
-        return imageEncoded;
+        return Base64.encodeToString(b, Base64.NO_WRAP);
     }
 
     @RequiresApi(api = Build.VERSION_CODES.O)

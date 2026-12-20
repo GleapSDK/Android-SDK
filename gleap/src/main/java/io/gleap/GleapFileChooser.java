@@ -54,6 +54,7 @@ final class GleapFileChooser {
             filePicker.launch(i);
             return true;
         } catch (Exception ex) {
+            GleapConfig.getInstance().setFileUploadCallback(null);
             return false;
         }
     }
@@ -83,22 +84,25 @@ final class GleapFileChooser {
      * Result of the picker before Android 13.
      */
     void onFilePicked(ActivityResult activityResult) {
-        if (activityResult.getResultCode() == Activity.RESULT_OK) {
-            Intent intent = activityResult.getData();
-            ValueCallback<Uri[]> pendingUpload = GleapConfig.getInstance().getFileUploadCallback();
-            if (pendingUpload == null || intent == null) {
-                return;
-            }
-
-            Uri[] result = null;
-            String dataString = intent.getDataString();
-
-            if (dataString != null) {
-                result = new Uri[]{Uri.parse(dataString)};
-            }
-
-            pendingUpload.onReceiveValue(result);
-            GleapConfig.getInstance().setFileUploadCallback(null);
+        ValueCallback<Uri[]> pendingUpload = GleapConfig.getInstance().getFileUploadCallback();
+        if (pendingUpload == null) {
+            return;
         }
+
+        Uri[] result = null;
+        if (activityResult != null && activityResult.getResultCode() == Activity.RESULT_OK) {
+            Intent intent = activityResult.getData();
+            if (intent != null) {
+                String dataString = intent.getDataString();
+                if (dataString != null) {
+                    result = new Uri[]{Uri.parse(dataString)};
+                } else if (intent.getData() != null) {
+                    result = new Uri[]{intent.getData()};
+                }
+            }
+        }
+
+        GleapConfig.getInstance().setFileUploadCallback(null);
+        pendingUpload.onReceiveValue(result);
     }
 }

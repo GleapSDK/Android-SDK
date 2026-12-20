@@ -41,8 +41,8 @@ import io.gleap.callbacks.ErrorCallback;
 public class Gleap implements iGleap {
     // Created with the class: getInstance() is called from several threads.
     private static final Gleap instance = new Gleap();
-    public static JSONArray blacklist = new JSONArray();
-    public static JSONArray propsToIgnore = new JSONArray();
+    public static volatile JSONArray blacklist = new JSONArray();
+    public static volatile JSONArray propsToIgnore = new JSONArray();
     public static boolean internalCloseWidgetOnExternalLinkOpen = false;
     // setUserJwt before initialize: sent once the SDK starts (memory only).
     private static volatile String pendingUserJwt;

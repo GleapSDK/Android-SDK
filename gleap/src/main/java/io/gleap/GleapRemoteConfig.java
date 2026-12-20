@@ -15,9 +15,11 @@ final class GleapRemoteConfig {
     }
 
     static void apply(GleapConfig target, JSONObject config) {
-        if (config != null) {
-            target.plainConfig = config;
+        if (config == null) {
+            Gleap.getInstance().processOpenPushActions();
+            return;
         }
+        target.plainConfig = config;
 
         JSONObject flowConfigs = new JSONObject();
         if (config.has("flowConfig")) {
