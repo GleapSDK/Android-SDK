@@ -81,6 +81,13 @@ public class FeedbackButtonE2ETest extends E2ETestBase {
         assertEquals("Open support chat", String.valueOf(awaitView(ImageButton.class).getContentDescription()));
     }
 
+    /** The fake server has no logo: it answers 404. */
+    @Test
+    public void theChatButtonShowsWhenItsLogoCannotBeLoaded() throws Exception {
+        showButton("BOTTOM_RIGHT", "Feedback");
+        awaitButton(ImageButton.class);
+    }
+
     private static String hex(int color) {
         return String.format("#%08x", color);
     }
