@@ -175,6 +175,76 @@ public class NetworkLogsE2ETest extends E2ETestBase {
     }
 
     @Test
+    public void redirectsEmptyAnswersCancelledCallsAndLatin1BodiesGiveOneCorrectEntryEach() throws Exception {
+        appBackend.enqueue(new MockResponse().setResponseCode(302).setHeader("Location", url("/moved")));
+        appBackend.enqueue(new MockResponse().setBody("arrived"));
+        appBackend.enqueue(new MockResponse().setResponseCode(204));
+        byte[] latin1 = "caf\u00e9 cr\u00e8me".getBytes(StandardCharsets.ISO_8859_1);
+        appBackend.enqueue(new MockResponse().setHeader("Content-Type", "text/plain; charset=ISO-8859-1")
+                .setBody(new Buffer().write(latin1)));
+        appBackend.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+
+        call("/redirect");
+        call("/empty");
+        call("/latin1");
+        final okhttp3.Call slow = client.newCall(new Request.Builder().url(url("/cancelled")).build());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException ignore) {
+                    // Cancels at once.
+                }
+                slow.cancel();
+            }
+        }).start();
+        try (Response ignored = slow.execute()) {
+            fail("The cancelled call must reach the app as an error");
+        } catch (IOException expected) {
+            // Rethrown as is.
+        }
+
+        JSONArray logs = networkLogsOfNewTicket("edge-cases");
+        JSONObject redirect = entry(logs, "/redirect");
+        assertEquals(200, redirect.getJSONObject("response").getInt("status"));
+        assertEquals("arrived", redirect.getJSONObject("response").getString("responseText"));
+        for (JSONObject entry : E2EEnvironment.objects(logs)) {
+            assertFalse("The redirect target is part of the one entry", entry.optString("url").endsWith("/moved"));
+        }
+        JSONObject empty = entry(logs, "/empty");
+        assertEquals(204, empty.getJSONObject("response").getInt("status"));
+        assertEquals("", empty.getJSONObject("response").getString("responseText"));
+        assertEquals("caf\u00e9 cr\u00e8me", entry(logs, "/latin1").getJSONObject("response").getString("responseText"));
+        JSONObject cancelled = entry(logs, "/cancelled");
+        assertFalse(cancelled.getBoolean("success"));
+        assertTrue(cancelled.getJSONObject("response").getString("errorText"),
+                cancelled.getJSONObject("response").getString("errorText").startsWith("IOException"));
+    }
+
+    @Test
+    public void asANetworkInterceptorAGzipAnswerIsLoggedAsTextAndTheAppGetsItUnchanged() throws Exception {
+        OkHttpClient networkClient = new OkHttpClient.Builder()
+                .addNetworkInterceptor(new GleapOkHttpInterceptor())
+                .build();
+        String json = "{\"items\":[1,2,3]}";
+        Buffer gzipped = new Buffer();
+        okio.BufferedSink sink = okio.Okio.buffer(new okio.GzipSink(gzipped));
+        sink.writeUtf8(json);
+        sink.close();
+        appBackend.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
+                .setHeader("Content-Encoding", "gzip").setBody(gzipped));
+
+        String read;
+        try (Response response = networkClient.newCall(new Request.Builder().url(url("/gzip")).build()).execute()) {
+            read = response.body().string();
+        }
+
+        assertEquals(json, read);
+        assertEquals(json, entry(networkLogsOfNewTicket("gzip"), "/gzip").getJSONObject("response").getString("responseText"));
+    }
+
+    @Test
     public void ignoredKeysAreRemovedCredentialHeadersRedactedAndBlacklistedUrlsLeftOut() throws Exception {
         Gleap.getInstance().setNetworkLogPropsToIgnore(new String[]{"user.password", "token", "X-Api-Secret", "apiKey"});
         appBackend.enqueue(new MockResponse().setBody("{}"));
