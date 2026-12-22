@@ -17,6 +17,10 @@ Screenshot activation in apps that hold the media permission also recognizes a s
 
 Fixes: a session answer and a logout at the same time can no longer leave the old user stored; a contact field the server sends as null is no longer read as the text "null" (a guest could count as identified); calls on the main thread no longer wait for a session answer's Keystore writes; a value the Keystore cannot encrypt stays in memory instead of being written as plain text; the widget closed callback no longer fires twice after the no internet dialog; a cancelled file picker answers the page; invalid colors from the dashboard and a missing next step title no longer crash; a checklist without steps shows an empty bar; large loader background images are downsampled; ticket device data and the screenshot sent to the widget are prepared off the main thread.
 
+The screenshot taken when the widget opens shows the app without the chat button. Session replays keep it.
+
+TalkBack reads the round chat button by name: the project's button text, otherwise "Open support chat".
+
 ## 19.12.0
 All Gleap SDKs now share one version number; this release follows 19.5.1.
 

@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.view.Choreographer;
 import android.view.PixelCopy;
 import android.view.View;
 import android.view.Window;
@@ -35,8 +36,7 @@ class ScreenshotUtil {
      * activation methods are resumed.
      */
     public static void takeScreenshot(GetImageCallback getImageCallback) {
-        GleapSessionController sessionController = GleapSessionController.getInstance();
-        if (sessionController == null || !sessionController.isSessionLoaded()) {
+        if (!isSessionLoaded()) {
             GleapDetectorUtil.resumeAllDetectors();
             return;
         }
@@ -57,6 +57,40 @@ class ScreenshotUtil {
         } catch (Exception | OutOfMemoryError ex) {
             callback.getImage(null);
         }
+    }
+
+    /**
+     * As {@link #takeScreenshot}, for the widget that opens right after: the chat button goes away
+     * then anyway, so it does already before the screenshot. Main thread.
+     */
+    static void takeScreenshotWithoutButton(final GetImageCallback getImageCallback) {
+        if (!isSessionLoaded()) {
+            takeScreenshot(getImageCallback);
+            return;
+        }
+        GleapOverlayManager.getInstance().setInvisible();
+        // The window is copied as it was drawn last: wait for the frame without the button. The frame
+        // callback runs before that frame is drawn, a task posted from it runs after.
+        Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
+            @Override
+            public void doFrame(long frameTimeNanos) {
+                GleapMainThread.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isSessionLoaded()) {
+                            // Logged out meanwhile: no widget opens, the button comes back.
+                            GleapOverlayManager.getInstance().setVisible();
+                        }
+                        takeScreenshot(getImageCallback);
+                    }
+                });
+            }
+        });
+    }
+
+    private static boolean isSessionLoaded() {
+        GleapSessionController sessionController = GleapSessionController.getInstance();
+        return sessionController != null && sessionController.isSessionLoaded();
     }
 
     private static GetImageCallback once(final GetImageCallback getImageCallback) {
