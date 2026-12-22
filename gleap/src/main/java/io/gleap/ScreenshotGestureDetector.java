@@ -78,12 +78,19 @@ class ScreenshotGestureDetector extends GleapDetector {
         @Override
         public void onChange(boolean selfChange, Uri uri) {
             super.onChange(selfChange, uri);
-            if (uri == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
                 return;
             }
             if (application.checkSelfPermission(permissions()) != PackageManager.PERMISSION_GRANTED) {
-                // Without media permission we cannot verify whether the changed image is a
-                // screenshot, so never trigger on arbitrary MediaStore updates.
+                // Without the media permission the image cannot be read, so any new image counts.
+                try {
+                    startBugReporting();
+                } catch (Exception error) {
+                    GleapLog.w("Could not start the bug report for a screenshot", error);
+                }
+                return;
+            }
+            if (uri == null) {
                 return;
             }
             try {
