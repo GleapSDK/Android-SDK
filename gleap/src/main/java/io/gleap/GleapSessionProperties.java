@@ -264,59 +264,56 @@ public class GleapSessionProperties {
 
         GleapSessionProperties gleapSessionProperties = new GleapSessionProperties();
 
+        // isNull: org.json hands a JSON null out as the text "null", and a guest must not get that as user id.
         try {
-            if (result.has("userId")) {
+            if (!result.isNull("userId")) {
                 gleapSessionProperties.setUserId(result.getString("userId"));
             }
 
-            if (result.has("name")) {
+            if (!result.isNull("name")) {
                 gleapSessionProperties.setName(result.getString("name"));
             }
 
-            if (result.has("email")) {
+            if (!result.isNull("email")) {
                 gleapSessionProperties.setEmail(result.getString("email"));
             }
 
-            if (result.has("value")) {
+            if (!result.isNull("value")) {
                 gleapSessionProperties.setValue(result.getDouble("value"));
             }
 
             // The widget skips a survey's phone question for an identified contact with a phone.
-            if (result.has("phone") && !result.isNull("phone")) {
+            if (!result.isNull("phone")) {
                 gleapSessionProperties.setPhone(result.getString("phone"));
             }
 
-            if (result.has("companyName")) {
+            if (!result.isNull("companyName")) {
                 gleapSessionProperties.setCompanyName(result.getString("companyName"));
             }
 
-            if (result.has("avatar")) {
+            if (!result.isNull("avatar")) {
                 gleapSessionProperties.setAvatar(result.getString("avatar"));
             }
 
-            if (result.has("sla")) {
+            if (!result.isNull("sla")) {
                 gleapSessionProperties.setSla(result.getDouble("sla"));
             }
 
-            if (result.has("companyId")) {
+            if (!result.isNull("companyId")) {
                 gleapSessionProperties.setCompanyId(result.getString("companyId"));
             }
 
-            if (result.has("plan")) {
+            if (!result.isNull("plan")) {
                 gleapSessionProperties.setPlan(result.getString("plan"));
             }
 
-            if (result.has("customData")) {
+            if (!result.isNull("customData")) {
                 JSONObject customData = result.getJSONObject("customData");
                 customData.remove("lang");
                 gleapSessionProperties.setCustomData(result.getJSONObject("customData"));
             }
-
-            if (result.has("userId")) {
-                gleapSessionProperties.setUserId(result.getString("userId"));
-            }
-        } catch (Exception id) {
-
+        } catch (JSONException error) {
+            GleapLog.w("Could not read every session field", error);
         }
 
         return gleapSessionProperties;
