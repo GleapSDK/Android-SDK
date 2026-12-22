@@ -4,7 +4,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
-import java.net.URI;
 import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -53,6 +52,7 @@ final class GleapNetworkLogSanitizer {
             "token", "access_token", "id_token", "refresh_token",
             "api_key", "apikey", "password", "secret", "jwt",
             "x-amz-security-token", "x-amz-signature", "sig"));
+    private static final Pattern CONFIGURED_URL = Pattern.compile("^(https?|wss?)://[^/\\s]+", Pattern.CASE_INSENSITIVE);
     // Keys that give a request / response its shape. They are never removed by name.
     private static final Set<String> STRUCTURAL_KEYS = new HashSet<>(Arrays.asList(
             "headers", "payload", "responsetext", "status", "statustext", "errortext"));
@@ -133,38 +133,19 @@ final class GleapNetworkLogSanitizer {
                 configuredBlacklist(config));
     }
 
-    // Remote + local blacklist, plus a custom API / WebSocket host: the SDK's own calls.
+    // Remote + local blacklist, plus a custom API / WebSocket url: the SDK's own calls.
     private static List<String> configuredBlacklist(GleapConfig config) {
         List<String> entries = mergeStrings(config.getBlackList(), Gleap.blacklist);
-        addConfiguredHost(entries, config.getApiUrl());
-        addConfiguredHost(entries, config.getWsApiUrl());
+        addConfiguredUrl(entries, config.getApiUrl());
+        addConfiguredUrl(entries, config.getWsApiUrl());
         return entries;
     }
 
-    private static void addConfiguredHost(List<String> entries, String rawUrl) {
-        if (rawUrl == null || rawUrl.trim().isEmpty()) {
-            return;
-        }
-        try {
-            URI uri = new URI(rawUrl.trim());
-            String host = uri.getHost();
-            if (host == null || host.isEmpty()) {
-                return;
-            }
-            String lowerHost = host.toLowerCase(Locale.ROOT);
-            for (String defaultEntry : DEFAULT_BLACKLIST) {
-                if (lowerHost.contains(defaultEntry)) {
-                    return;
-                }
-            }
-            int port = uri.getPort();
-            if (port != -1) {
-                entries.add(lowerHost + ":" + port);
-            } else if (!"localhost".equals(lowerHost) && !"127.0.0.1".equals(lowerHost)) {
-                entries.add(lowerHost);
-            }
-        } catch (Exception ignore) {
-            // Not a url: nothing to add.
+    // The whole url (origin and path), so the app's other requests to the same host stay in the logs.
+    private static void addConfiguredUrl(List<String> entries, String rawUrl) {
+        String url = rawUrl == null ? "" : rawUrl.trim();
+        if (CONFIGURED_URL.matcher(url).find()) {
+            entries.add(url.replaceAll("/+$", ""));
         }
     }
 

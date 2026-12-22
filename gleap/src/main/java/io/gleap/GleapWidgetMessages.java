@@ -129,18 +129,6 @@ final class GleapWidgetMessages {
     }
 
     /**
-     * The part of collect-ticket-data that is ready right away (the logs are added later).
-     */
-    static JSONObject ticketData() throws JSONException {
-        JSONObject data = ticketDataWithoutMeta();
-        PhoneMeta phoneMeta = GleapBug.getInstance().getPhoneMeta();
-        if (phoneMeta != null) {
-            data.put("metaData", phoneMeta.getJSONObj());
-        }
-        return data;
-    }
-
-    /**
      * The answer to send-feedback: feedback-sent (with the conversation's share token) when the
      * ticket was created, feedback-sending-failed otherwise.
      */

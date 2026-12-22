@@ -20,11 +20,6 @@ final class GleapLinkHandler {
         if (url == null || url.isEmpty()) {
             return;
         }
-        if (!GleapExternalLinks.mayOpen(url)) {
-            GleapLog.w("Blocked a link with a disallowed scheme");
-            return;
-        }
-
         GleapMainThread.postDelayed(new Runnable() {
             @Override
             public void run() {
