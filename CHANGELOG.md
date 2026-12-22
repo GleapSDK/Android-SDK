@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 20.0.0
+All Gleap SDKs move to 20.0.0 together. There are no breaking changes: updating from 19.x needs no code changes.
+
 Console logs also mask a value named only `token`, such as `token=abc123` or `{"token":"abc123"}`. Lines such as `Unexpected token: }`, `token: 5` and `Failed to get token: IOException` stay readable.
 
 ## 19.13.0
