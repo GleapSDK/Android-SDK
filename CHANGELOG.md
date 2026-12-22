@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 19.13.0
 Console logs are scrubbed before they leave the device: private keys, passwords and other secret key-value pairs, Authorization and Cookie values, JWTs, Bearer and Basic tokens, url userinfo and secret url parameters become `[REDACTED]`, in logcat lines, `Gleap.log` messages and attached console logs alike. A log is cut to its size first, so a secret cut in half is still masked.
 
 Network logs mask more: the headers x-api-key, api-key, x-auth-token, x-access-token, x-csrf-token, x-xsrf-token, x-session-token, x-amz-security-token, api-token, gleap-hash, gleap-grant and x-file-session join authorization and cookie; url userinfo becomes `***@`; the url parameters token, access_token, id_token, refresh_token, api_key, apikey, password, secret, jwt, x-amz-security-token, x-amz-signature and sig are masked in the query and the fragment. An ignored key whose object or array was cut at the size limit no longer leaks. Requests to a custom API url set with `setApiUrl` or `setWSApiUrl` are left out of the network logs like Gleap's own hosts; other requests to the same host stay in. `Gleap.logNetwork` masks credential headers when it records and skips blacklisted urls.
