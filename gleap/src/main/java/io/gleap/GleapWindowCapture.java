@@ -61,7 +61,7 @@ final class GleapWindowCapture {
     // cannot be checked for masks: its frame is dropped.
     private static final int MAX_SCANNED_VIEWS = 50000;
     // Masks are bigger than the view, against rounding and a scroll between the scan and the copy.
-    private static final float MASK_PADDING_DP = 8f;
+    static final float MASK_PADDING_DP = 8f;
 
     // Tests only: copy windows the way API 26-33 does (their Window) on API 34+ as well.
     static volatile boolean forceWindowCopy = false;
@@ -835,7 +835,7 @@ final class GleapWindowCapture {
      * Finds the SurfaceViews and the views to paint black (password fields, masked views) in a
      * window. Hidden subtrees are skipped; a masked view's children are covered by its mask.
      */
-    private static void scan(View root, Set<View> masked, List<SurfaceView> surfaces, List<View> masks) {
+    static void scan(View root, Set<View> masked, List<SurfaceView> surfaces, List<View> masks) {
         ArrayDeque<View> stack = new ArrayDeque<>();
         stack.push(root);
         int budget = MAX_SCANNED_VIEWS;

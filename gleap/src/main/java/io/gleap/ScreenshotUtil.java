@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,7 +34,8 @@ class ScreenshotUtil {
      * Takes a screenshot of the current activity (or asks the app's GetBitmapCallback for one).
      * Once the session is loaded the callback always runs exactly once: with the screenshot, or
      * with null when none could be taken. Without a loaded session it does not run and the
-     * activation methods are resumed.
+     * activation methods are resumed. A screenshot the SDK takes shows masked views, sensitive
+     * fields and FLAG_SECURE windows black; when it cannot tell where they are, there is none.
      */
     public static void takeScreenshot(GetImageCallback getImageCallback) {
         if (!isSessionLoaded()) {
@@ -124,6 +126,7 @@ class ScreenshotUtil {
                     view.getHeight(), Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bitmap);
             view.draw(canvas);
+            GleapCaptureMasks.draw(canvas, GleapCaptureMasks.of(view));
             getImageCallback.getImage(getResizedBitmap(bitmap));
         } else {
             bitmap = generateBitmap(ActivityUtil.getCurrentActivity());
@@ -153,6 +156,7 @@ class ScreenshotUtil {
                 Canvas canvas = new Canvas(bitmap);
                 canvas.translate(rootData.getFrame().left, rootData.getFrame().top);
                 rootData.getView().draw(canvas);
+                GleapCaptureMasks.draw(canvas, GleapCaptureMasks.of(rootData.getView()));
             }
             return bitmap;
         } catch (Exception e) {
@@ -319,12 +323,23 @@ class ScreenshotUtil {
             @Override
             public void run() {
                 try {
+                    // The view can scroll while the window is copied: masked is where it was and where it is.
+                    List<RectF> masksBefore = GleapCaptureMasks.of(view);
                     PixelCopy.request(window,
                             new Rect(location[0], location[1], location[0] + view.getWidth(), location[1] + view.getHeight()),
                             bitmap, new PixelCopy.OnPixelCopyFinishedListener() {
                                 @Override
                                 public void onPixelCopyFinished(int copyResult) {
-                                    imageTaken.invoke(copyResult == PixelCopy.SUCCESS ? bitmap : null);
+                                    boolean masked = false;
+                                    try {
+                                        Canvas canvas = new Canvas(bitmap);
+                                        GleapCaptureMasks.draw(canvas, masksBefore);
+                                        GleapCaptureMasks.draw(canvas, GleapCaptureMasks.of(view));
+                                        masked = true;
+                                    } catch (Error | Exception error) {
+                                        GleapLog.w("Could not mask a screenshot: it is left out", error);
+                                    }
+                                    imageTaken.invoke(masked && copyResult == PixelCopy.SUCCESS ? bitmap : null);
                                 }
                             },
                             new Handler(Looper.getMainLooper())

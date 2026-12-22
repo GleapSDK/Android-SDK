@@ -13,7 +13,11 @@ The AAR ships consumer R8 rules that keep the WebView bridge methods, so the wid
 
 Device data in tickets adds available RAM, low memory state, native and max heap, CPU cores and architecture, app CPU time, thermal status (Android 10+), API level, manufacturer, metered and validated network, timezone and orientation. The network status names the transport (WIFI, CELLULAR, ETHERNET, VPN or OFFLINE) and wireless charging is shown. Tablets (smallest width 600dp or more) report the device type `tablet` instead of `mobile`; audience rules on the device type see them as tablets.
 
+Views masked with `maskView`, password, card number and one-time code fields, and windows with `FLAG_SECURE` are black in bug report screenshots, replays and silent crash reports too. Before, only the screenshots and recordings your team asked for hid them. A window with `FLAG_SECURE` is completely black, so bug reports from such a screen show no content. A picture from `setBitmapCallback` is used as it is, as before.
+
 Screenshot activation in apps that hold the media permission also recognizes a screenshot by its file name, album or folder, not only by its file path.
+
+Replays go on after `setActivationMethods`; before, a call after the start stopped them.
 
 Fixes: a session answer and a logout at the same time can no longer leave the old user stored; a contact field the server sends as null is no longer read as the text "null" (a guest could count as identified); calls on the main thread other than a logout no longer wait for a session answer's Keystore writes; a value the Keystore cannot encrypt stays in memory instead of being written as plain text; the widget closed callback no longer fires twice after the no internet dialog; a cancelled file picker answers the page; invalid colors from the dashboard and a missing next step title no longer crash; a checklist without steps shows an empty bar; large loader background images are downsampled; ticket device data and the screenshot sent to the widget are prepared off the main thread.
 

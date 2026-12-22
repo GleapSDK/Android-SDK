@@ -121,12 +121,7 @@ final class GleapInitializer {
 
             // Start the activation methods.
             List<GleapDetector> detectorList = GleapDetectorUtil.initDetectors(app, activationMethods);
-
-            if (GleapConfig.getInstance().isEnableReplays()) {
-                ReplaysDetector replaysDetector = new ReplaysDetector(app);
-                replaysDetector.initialize();
-                detectorList.add(replaysDetector);
-            }
+            GleapDetectorUtil.addReplays(app, detectorList);
 
             GleapActivityManager.getInstance().start(app);
 
