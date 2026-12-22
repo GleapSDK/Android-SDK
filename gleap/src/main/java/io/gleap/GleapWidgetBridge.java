@@ -480,7 +480,8 @@ final class GleapWidgetBridge {
         if (gleapId.isEmpty() || gleapHash.isEmpty()) {
             return;
         }
-        new GleapAdoptSessionService(gleapId, gleapHash).execute();
+        // In line with the other session requests, so two answers never store in the wrong order.
+        new GleapAdoptSessionService(gleapId, gleapHash).executeOnExecutor(GleapExecutor.SERIAL);
     }
 
     static void sendSessionUpdate(GleapMainActivity activity) {
