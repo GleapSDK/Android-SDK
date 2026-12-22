@@ -13,7 +13,7 @@ This code runs inside apps we do not own, next to their own libraries, threads, 
 - **No leaks.** Activities, views and contexts are held weakly or only while they are shown (`GleapWidgetBridge`, `GleapActivityTracker`). Lifecycle callbacks, receivers and listeners the SDK registers are removed when its feature stops. LeakCanary in `:app` shows leaks while trying a change by hand.
 - **The app's look stays the app's.** Overlays, banners and the Messenger use the SDK's own themes and views; never change the app's window flags, theme, status bar or insets except on the SDK's own activity (`GleapMainActivity`) or the overlay views it adds and removes.
 - **Merged into the app:** the manifest, resources and dependencies. No new permission, exported component, intent filter or `uses-feature`; resource names start with `gleap_`; no new runtime dependency (AGENTS.md, Stop and ask). The `FileProvider` authority stays `${applicationId}.gleap.files`, so two apps never clash.
-- **R8 in the app:** the library ships no consumer rules. Code that the app's R8 might strip or rename because nothing calls it directly (reflection, names in strings, WebView bridges beyond `@JavascriptInterface` methods) needs a consumer rule: stop and ask.
+- **R8 in the app:** the AAR ships consumer rules for the WebView bridges only (`gleap/proguard-rules.pro`). Other code that the app's R8 might strip or rename because nothing calls it directly (reflection, names in strings, WebView bridges beyond `@JavascriptInterface` methods) needs a consumer rule: stop and ask.
 
 ## Every Android version
 
