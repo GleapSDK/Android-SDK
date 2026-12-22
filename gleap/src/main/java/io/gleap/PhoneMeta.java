@@ -76,11 +76,6 @@ class PhoneMeta {
         return envDataDisabled;
     }
 
-    // Tests only.
-    static void setStartTimeForTesting(double timeMs) {
-        startTime = timeMs;
-    }
-
     /**
      * Gets the meta information for the phone, without the env data props to ignore.
      *

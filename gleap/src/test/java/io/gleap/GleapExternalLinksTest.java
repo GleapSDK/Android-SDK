@@ -47,4 +47,27 @@ public class GleapExternalLinksTest {
         }
         assertFalse(GleapExternalLinks.mayOpen(null));
     }
+    @Test
+    public void isOwnOriginRejectsSubstringSpoofing() {
+        String ownUrl = "https://messenger-app.gleap.io/appnew";
+
+        assertTrue(GleapExternalLinks.isOwnOrigin("https://messenger-app.gleap.io/other", ownUrl));
+        assertTrue(GleapExternalLinks.isOwnOrigin("HTTPS://MESSENGER-APP.GLEAP.IO/appnew?x=1", ownUrl));
+        assertFalse(GleapExternalLinks.isOwnOrigin("https://evil.example/?next=" + ownUrl, ownUrl));
+        assertFalse(GleapExternalLinks.isOwnOrigin("https://messenger-app.gleap.io.evil.example/appnew", ownUrl));
+        assertFalse(GleapExternalLinks.isOwnOrigin("http://messenger-app.gleap.io/appnew", ownUrl));
+        assertFalse(GleapExternalLinks.isOwnOrigin("https://messenger-app.gleap.io:8443/appnew", ownUrl));
+        assertFalse(GleapExternalLinks.isOwnOrigin(null, ownUrl));
+    }
+
+    @Test
+    public void isSmartLinkMatchesGleapSchemeCaseInsensitively() {
+        assertTrue(GleapLinkHandler.isSmartLink("gleap://article/123"));
+        assertTrue(GleapLinkHandler.isSmartLink("GLEAP://article/123"));
+        assertTrue(GleapLinkHandler.isSmartLink("Gleap://checklist/abc"));
+        assertTrue(GleapLinkHandler.isSmartLink("  gleap://help/1"));
+        assertFalse(GleapLinkHandler.isSmartLink("https://gleap.io/article/123"));
+        assertFalse(GleapLinkHandler.isSmartLink("javascript:alert(1)"));
+        assertFalse(GleapLinkHandler.isSmartLink(null));
+    }
 }

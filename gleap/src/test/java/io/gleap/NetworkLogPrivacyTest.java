@@ -14,10 +14,10 @@ import java.util.Arrays;
 import java.util.Collections;
 
 /**
- * Unit tests for Wave 2 network log sanitization, logcat/console secret scrubbing,
- * manual HTTP interceptor masking, and buffer caps.
+ * Network and console log privacy: credential headers, url secrets, the SDK's own hosts, cut
+ * bodies, manual logs and the caps on attached logs.
  */
-public class LogHardeningTest {
+public class NetworkLogPrivacyTest {
 
     @After
     public void resetConfig() {
