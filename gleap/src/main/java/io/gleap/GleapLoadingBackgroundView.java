@@ -72,7 +72,6 @@ class GleapLoadingBackgroundView extends View {
     private Bitmap blobBitmap; // cached pre-blurred blobs for the current size
     private Bitmap imageBitmap; // downloaded background image
     private long imageLoadedAt = 0;
-    private boolean detached = false;
     // API 31+: the blob blur runs as a TRUE gaussian on the GPU (RenderEffect,
     // clamped edges — matches the messenger's 30px backdrop blur exactly);
     // the paths are then drawn sharp and the view-level effect does the rest.
@@ -129,21 +128,7 @@ class GleapLoadingBackgroundView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        recycleBlobBitmap(); // re-render for the new size
-    }
-
-    @Override
-    protected void onDetachedFromWindow() {
-        detached = true;
-        recycleBlobBitmap();
-        recycleBitmap(imageBitmap);
-        imageBitmap = null;
-        super.onDetachedFromWindow();
-    }
-
-    private void recycleBlobBitmap() {
-        recycleBitmap(blobBitmap);
-        blobBitmap = null;
+        blobBitmap = null; // re-render for the new size
     }
 
     private static void recycleBitmap(Bitmap bitmap) {
@@ -209,7 +194,7 @@ class GleapLoadingBackgroundView extends View {
         }
         if (newInset != topInset) {
             topInset = newInset;
-            recycleBlobBitmap();
+            blobBitmap = null;
         }
     }
 
@@ -255,7 +240,7 @@ class GleapLoadingBackgroundView extends View {
             return;
         }
 
-        if (imageBitmap != null && !imageBitmap.isRecycled()) {
+        if (imageBitmap != null) {
             // Fade the image in over the plain background once downloaded.
             long elapsed = SystemClock.uptimeMillis() - imageLoadedAt;
             int alpha = (int) Math.min(255, elapsed * 255 / IMAGE_FADE_IN_MS);
@@ -324,10 +309,10 @@ class GleapLoadingBackgroundView extends View {
             return;
         }
 
-        if (blobBitmap == null || blobBitmap.isRecycled()) {
+        if (blobBitmap == null) {
             blobBitmap = renderBlurredBlobs(w, h);
         }
-        if (blobBitmap != null && !blobBitmap.isRecycled()) {
+        if (blobBitmap != null) {
             canvas.drawBitmap(blobBitmap, null, new Rect(0, 0, w, h), paint);
         }
     }
@@ -508,17 +493,11 @@ class GleapLoadingBackgroundView extends View {
                     }
                     final GleapLoadingBackgroundView view = viewRef.get();
                     if (view == null) {
-                        recycleBitmap(bitmap);
                         return;
                     }
                     view.post(new Runnable() {
                         @Override
                         public void run() {
-                            if (view.detached) {
-                                recycleBitmap(bitmap);
-                                return;
-                            }
-                            recycleBitmap(view.imageBitmap);
                             view.imageBitmap = bitmap;
                             view.imageLoadedAt = SystemClock.uptimeMillis();
                             view.invalidate();
