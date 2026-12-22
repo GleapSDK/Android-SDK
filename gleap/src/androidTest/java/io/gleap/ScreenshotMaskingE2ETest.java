@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.text.InputType;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
@@ -24,9 +25,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.gleap.callbacks.GetBitmapCallback;
+
 /**
  * Bug report screenshots and app replay frames (both from ScreenshotUtil) paint the views masked
- * with {@link Gleap#maskView} and password fields black, as the captures of capture requests do.
+ * with {@link Gleap#maskView}, password fields and FLAG_SECURE windows black, as the captures of
+ * capture requests do.
  */
 @RunWith(AndroidJUnit4.class)
 public class ScreenshotMaskingE2ETest extends E2ETestBase {
@@ -69,12 +73,47 @@ public class ScreenshotMaskingE2ETest extends E2ETestBase {
 
     @After
     public void closeHost() {
+        Gleap.getInstance().setBitmapCallback(null);
         Gleap.getInstance().unmaskView(masked);
         host.close();
     }
 
     @Test
     public void bugReportScreenshotsMaskMaskedViewsAndPasswordFields() throws Exception {
+        Bitmap bitmap = takeScreenshot();
+
+        assertEquals("A view masked with Gleap.maskView is black", Color.BLACK, centerPixel(bitmap, masked));
+        assertEquals("A password field is black", Color.BLACK, centerPixel(bitmap, password));
+        assertEquals("An unmasked view stays visible", Color.RED, centerPixel(bitmap, plain));
+    }
+
+    @Test
+    public void aWindowTheAppKeepsOutOfScreenshotsIsBlack() throws Exception {
+        host.onActivity(new ActivityScenario.ActivityAction<E2EHostActivity>() {
+            @Override
+            public void perform(E2EHostActivity activity) {
+                activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            }
+        });
+
+        assertEquals("Nothing of the window is visible", Color.BLACK, centerPixel(takeScreenshot(), plain));
+    }
+
+    @Test
+    public void aPictureOfTheAppIsUsedAsItIs() throws Exception {
+        final Bitmap own = Bitmap.createBitmap(plain.getRootView().getWidth(), plain.getRootView().getHeight(), Bitmap.Config.ARGB_8888);
+        own.eraseColor(Color.GREEN);
+        Gleap.getInstance().setBitmapCallback(new GetBitmapCallback() {
+            @Override
+            public Bitmap getBitmap() {
+                return own;
+            }
+        });
+
+        assertEquals("No mask is painted on it", Color.GREEN, centerPixel(takeScreenshot(), masked));
+    }
+
+    private static Bitmap takeScreenshot() throws InterruptedException {
         final AtomicReference<Bitmap> screenshot = new AtomicReference<>();
         final CountDownLatch taken = new CountDownLatch(1);
         InstrumentationRegistry.getInstrumentation().runOnMainSync(new Runnable() {
@@ -90,12 +129,8 @@ public class ScreenshotMaskingE2ETest extends E2ETestBase {
             }
         });
         assertTrue("The screenshot was taken", taken.await(10, TimeUnit.SECONDS));
-        Bitmap bitmap = screenshot.get();
-        assertNotNull("A screenshot is delivered", bitmap);
-
-        assertEquals("A view masked with Gleap.maskView is black", Color.BLACK, centerPixel(bitmap, masked));
-        assertEquals("A password field is black", Color.BLACK, centerPixel(bitmap, password));
-        assertEquals("An unmasked view stays visible", Color.RED, centerPixel(bitmap, plain));
+        assertNotNull("A screenshot is delivered", screenshot.get());
+        return screenshot.get();
     }
 
     private static View block(E2EHostActivity activity, int top, int color) {

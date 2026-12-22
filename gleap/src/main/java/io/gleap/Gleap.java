@@ -1111,12 +1111,12 @@ public class Gleap implements iGleap {
     }
 
     /**
-     * Paints the view (and everything in it) black in the screenshots and screen recordings of
-     * capture requests, e.g. a view showing card or account details. Password fields and windows
-     * with {@code FLAG_SECURE} are always masked. The SDK keeps only a weak reference: a masked
-     * view that goes away needs no {@link #unmaskView(View)}. Views drawn by a cross-platform
-     * framework itself (e.g. Flutter widgets, Compose text fields) cannot be found this way:
-     * mask the view that hosts them.
+     * Paints the view (and everything in it) black in every screenshot, recording and replay the
+     * SDK takes, e.g. a view showing card or account details. Password fields and windows with
+     * {@code FLAG_SECURE} are always masked. The SDK keeps only a weak reference: a masked view
+     * that goes away needs no {@link #unmaskView(View)}. Views a cross-platform framework draws
+     * itself (e.g. Flutter widgets, Compose text fields) cannot be found this way: mask the view
+     * that hosts them. A picture from {@link #setBitmapCallback} is used as it is.
      *
      * @param view the view to mask
      */
@@ -1396,13 +1396,7 @@ public class Gleap implements iGleap {
                 GleapConfig.getInstance().setPrioritizedActivationMethods(Arrays.asList(activationMethods));
                 GleapDetectorUtil.clearAllDetectors();
                 List<GleapDetector> detectorList = GleapDetectorUtil.initDetectors(application, activationMethods);
-                // The detectors cleared above include the app replays: they go on, as after the
-                // config loaded (an activation method is no reason to stop them).
-                if (GleapConfig.getInstance().getPlainConfig() != null && GleapConfig.getInstance().isEnableReplays()) {
-                    ReplaysDetector replaysDetector = new ReplaysDetector(application);
-                    replaysDetector.initialize();
-                    detectorList.add(replaysDetector);
-                }
+                GleapDetectorUtil.addReplays(application, detectorList);
                 GleapConfig.getInstance().setGestureDetectors(detectorList);
                 GleapDetectorUtil.resumeAllDetectors();
             }

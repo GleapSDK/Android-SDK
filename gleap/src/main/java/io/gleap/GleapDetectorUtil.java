@@ -83,6 +83,17 @@ class GleapDetectorUtil {
         return detectorList;
     }
 
+    /**
+     * Adds the replays, which run next to the activation methods when the project has them on.
+     */
+    static void addReplays(Application application, List<GleapDetector> detectorList) {
+        if (GleapConfig.getInstance().isEnableReplays()) {
+            ReplaysDetector replaysDetector = new ReplaysDetector(application);
+            replaysDetector.initialize();
+            detectorList.add(replaysDetector);
+        }
+    }
+
     public static void clearAllDetectors() {
         for (GleapDetector activationMethod : GleapConfig.getInstance().getGestureDetectors()) {
             activationMethod.unregister();
