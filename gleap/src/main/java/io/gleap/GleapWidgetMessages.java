@@ -41,7 +41,8 @@ final class GleapWidgetMessages {
 
     /**
      * session-update: the session the widget authenticates with (and its file session, when
-     * there is one), the identified user and the API and realtime hosts of the region.
+     * there is one, and its grant), the identified user and the API and realtime hosts of the
+     * region.
      */
     static JSONObject sessionUpdate() throws JSONException {
         GleapSession gleapSession = GleapSessionController.getInstance().getUserSession();
@@ -93,27 +94,36 @@ final class GleapWidgetMessages {
             data.put("realtimeHost", realtimeHost);
         }
         data.put("sdkKey", GleapConfig.getInstance().getSdkKey());
+        // The grant of a signed identify: the messenger sends it as Gleap-Grant on its requests.
+        String grant = GleapSessionController.getInstance().getGrant(gleapSession.getId());
+        data.put("grant", grant != null ? grant : JSONObject.NULL);
+        // Lets the widget hand a verified contact's session over (adopt-session) and have the
+        // app open a protected conversation file (open-protected-file).
+        JSONObject capabilities = new JSONObject();
+        capabilities.put("adoptSession", true);
+        capabilities.put("openProtectedFile", true);
+        data.put("capabilities", capabilities);
         return data;
     }
 
     /**
-     * The part of collect-ticket-data that is ready right away (the logs are added later).
+     * The part of collect-ticket-data that does not perform slow IPCs (metaData and logs are
+     * collected on a background thread).
      */
-    static JSONObject ticketData() throws JSONException {
+    static JSONObject ticketDataWithoutMeta() throws JSONException {
         GleapBug gleapBug = GleapBug.getInstance();
         JSONObject data = new JSONObject();
         data.put("formData", gleapBug.getTicketAttributes());
         data.put("customData", gleapBug.getCustomData());
         data.put("customEventLog", gleapBug.getCustomEventLog());
 
-        PhoneMeta phoneMeta = gleapBug.getPhoneMeta();
-        if (phoneMeta != null) {
-            data.put("metaData", phoneMeta.getJSONObj());
-        }
-
         try {
-            data.put("tags", new JSONArray(gleapBug.getTags()));
+            String[] tags = gleapBug.getTags();
+            if (tags != null) {
+                data.put("tags", new JSONArray(tags));
+            }
         } catch (Exception ex) {
+            // Skip invalid tags array.
         }
         return data;
     }

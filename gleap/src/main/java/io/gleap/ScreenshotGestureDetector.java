@@ -62,43 +62,81 @@ class ScreenshotGestureDetector extends GleapDetector {
         return p;
     }
 
+    static boolean isScreenshotMetadata(String... values) {
+        if (values == null) {
+            return false;
+        }
+        for (String value : values) {
+            if (value != null && value.toLowerCase(Locale.ROOT).contains("screenshot")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private final ContentObserver contentObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
         @Override
         public void onChange(boolean selfChange, Uri uri) {
             super.onChange(selfChange, uri);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                if (application.checkSelfPermission(permissions()) == PackageManager.PERMISSION_GRANTED) {
-                    try {
-                        if (uri.toString().matches(MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString() + "/[0-9]+")) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                return;
+            }
+            if (application.checkSelfPermission(permissions()) != PackageManager.PERMISSION_GRANTED) {
+                // Without the media permission the image cannot be read, so any new image counts.
+                try {
+                    startBugReporting();
+                } catch (Exception error) {
+                    GleapLog.w("Could not start the bug report for a screenshot", error);
+                }
+                return;
+            }
+            if (uri == null) {
+                return;
+            }
+            try {
+                if (!uri.toString().matches(MediaStore.Images.Media.EXTERNAL_CONTENT_URI.toString() + "/[0-9]+")) {
+                    return;
+                }
+                String[] projection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ? new String[]{
+                        MediaStore.Images.Media.DISPLAY_NAME,
+                        MediaStore.Images.Media.DATA,
+                        MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+                        MediaStore.Images.Media.RELATIVE_PATH
+                }
+                        : new String[]{
+                        MediaStore.Images.Media.DISPLAY_NAME,
+                        MediaStore.Images.Media.DATA,
+                        MediaStore.Images.Media.BUCKET_DISPLAY_NAME
+                };
 
-                            Cursor cursor = null;
-                            try {
-                                cursor = application.getContentResolver().query(uri, new String[]{
-                                        MediaStore.Images.Media.DISPLAY_NAME,
-                                        MediaStore.Images.Media.DATA
-                                }, null, null, null);
-                                if (cursor != null && cursor.moveToFirst()) {
-                                    final String path = cursor.getString(Math.max(cursor.getColumnIndex(MediaStore.Images.Media.DATA), 0));
-                                    if (path.toLowerCase(Locale.ROOT).contains("screenshot")) {
-                                        startBugReporting();
-                                    }
-                                }
-                            } finally {
-                                if (cursor != null) {
-                                    cursor.close();
-                                }
-                            }
+                Cursor cursor = null;
+                try {
+                    cursor = application.getContentResolver().query(uri, projection, null, null, null);
+                    if (cursor != null && cursor.moveToFirst()) {
+                        String displayName = columnString(cursor, MediaStore.Images.Media.DISPLAY_NAME);
+                        String path = columnString(cursor, MediaStore.Images.Media.DATA);
+                        String bucket = columnString(cursor, MediaStore.Images.Media.BUCKET_DISPLAY_NAME);
+                        String relativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                                ? columnString(cursor, MediaStore.Images.Media.RELATIVE_PATH)
+                                : null;
+                        if (isScreenshotMetadata(displayName, path, bucket, relativePath)) {
+                            startBugReporting();
                         }
-                    } catch (Exception error) {
-                        GleapLog.w("Could not check the new image for a screenshot", error);
                     }
-                } else {
-                    try {
-                        startBugReporting();
-                    } catch (Exception ex) {
+                } finally {
+                    if (cursor != null) {
+                        cursor.close();
                     }
                 }
+            } catch (Exception error) {
+                GleapLog.w("Could not check the new image for a screenshot", error);
             }
         }
     };
+
+    private static String columnString(Cursor cursor, String column) {
+        int index = cursor.getColumnIndex(column);
+        return index >= 0 ? cursor.getString(index) : null;
+    }
 }

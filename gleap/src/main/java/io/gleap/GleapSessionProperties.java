@@ -20,17 +20,26 @@ public class GleapSessionProperties {
     private String companyName;
     private double sla;
     private JSONObject customData;
+    // setUserJwt: the token is the whole identify; only the user id and the token are compared.
+    boolean jwtOnly;
+    // The identify was already retried with a token from the JWT provider (token_expired).
+    boolean jwtRetried;
+    // The token's expiry was checked (and the provider asked) for this send.
+    boolean jwtFreshnessChecked;
+    // The identify was already sent again on a fresh visitor session (identity_mismatch).
+    boolean identityMismatchRetried;
+    // Sent unchanged only to get the grant of a session the server already identified (a
+    // project that switched to Signed): a refusal keeps that session.
+    boolean signedGrantOnly;
 
     /**
      * Create a gleap user. This can be used to identify the user.
-     * The hash is as HMAC hash. This hash is created with your secret.
      */
     public GleapSessionProperties() {
     }
 
     /**
      * Create a gleap user. This can be used to identify the user.
-     * The hash is as HMAC hash. This hash is created with your secret.
      * @param userId id of the user
      */
     public GleapSessionProperties(String userId) {
@@ -39,7 +48,6 @@ public class GleapSessionProperties {
 
     /**
      * Create a gleap user. This can be used to identify the user.
-     * The hash is as HMAC hash. This hash is created with your secret.
      * @param name Name of the user
      * @param email Email of the user
      */
@@ -54,6 +62,16 @@ public class GleapSessionProperties {
         this.email = email;
     }
 
+    /**
+     * Create a gleap user with a user hash. The user hash is kept for older integrations, which
+     * keep working; to sign users in, use {@link Gleap#setUserJwt(String)}. See
+     * https://docs.gleap.ai/en/articles/16752008-upgrade-to-identity-tokens
+     *
+     * @param userId id of the user
+     * @param name   name of the user
+     * @param email  email of the user
+     * @param hash   the user hash of older integrations
+     */
     public GleapSessionProperties(String userId, String name, String email, String hash) {
         this.userId = userId;
         this.name = name;
@@ -157,6 +175,35 @@ public class GleapSessionProperties {
         this.customData = customData;
     }
 
+    /**
+     * A copy (in memory, for a resend) with {@code token} as user hash and its user id; the
+     * retry and freshness marks are not copied.
+     */
+    GleapSessionProperties withUserJwt(String token) {
+        GleapSessionProperties copy = new GleapSessionProperties();
+        copy.userId = userId;
+        copy.name = name;
+        copy.email = email;
+        copy.hash = hash;
+        copy.value = value;
+        copy.avatar = avatar;
+        copy.phone = phone;
+        copy.plan = plan;
+        copy.companyId = companyId;
+        copy.companyName = companyName;
+        copy.sla = sla;
+        copy.customData = customData;
+        copy.jwtOnly = jwtOnly;
+        if (token != null) {
+            copy.hash = token;
+            String tokenUserId = GleapUserJwt.userIdOf(token);
+            if (tokenUserId != null) {
+                copy.userId = tokenUserId;
+            }
+        }
+        return copy;
+    }
+
     public JSONObject getJSONPayload() {
         JSONObject jsonObject = new JSONObject();
 
@@ -217,59 +264,56 @@ public class GleapSessionProperties {
 
         GleapSessionProperties gleapSessionProperties = new GleapSessionProperties();
 
+        // isNull: org.json hands a JSON null out as the text "null", and a guest must not get that as user id.
         try {
-            if (result.has("userId")) {
+            if (!result.isNull("userId")) {
                 gleapSessionProperties.setUserId(result.getString("userId"));
             }
 
-            if (result.has("name")) {
+            if (!result.isNull("name")) {
                 gleapSessionProperties.setName(result.getString("name"));
             }
 
-            if (result.has("email")) {
+            if (!result.isNull("email")) {
                 gleapSessionProperties.setEmail(result.getString("email"));
             }
 
-            if (result.has("value")) {
+            if (!result.isNull("value")) {
                 gleapSessionProperties.setValue(result.getDouble("value"));
             }
 
             // The widget skips a survey's phone question for an identified contact with a phone.
-            if (result.has("phone") && !result.isNull("phone")) {
+            if (!result.isNull("phone")) {
                 gleapSessionProperties.setPhone(result.getString("phone"));
             }
 
-            if (result.has("companyName")) {
+            if (!result.isNull("companyName")) {
                 gleapSessionProperties.setCompanyName(result.getString("companyName"));
             }
 
-            if (result.has("avatar")) {
+            if (!result.isNull("avatar")) {
                 gleapSessionProperties.setAvatar(result.getString("avatar"));
             }
 
-            if (result.has("sla")) {
+            if (!result.isNull("sla")) {
                 gleapSessionProperties.setSla(result.getDouble("sla"));
             }
 
-            if (result.has("companyId")) {
+            if (!result.isNull("companyId")) {
                 gleapSessionProperties.setCompanyId(result.getString("companyId"));
             }
 
-            if (result.has("plan")) {
+            if (!result.isNull("plan")) {
                 gleapSessionProperties.setPlan(result.getString("plan"));
             }
 
-            if (result.has("customData")) {
+            if (!result.isNull("customData")) {
                 JSONObject customData = result.getJSONObject("customData");
                 customData.remove("lang");
                 gleapSessionProperties.setCustomData(result.getJSONObject("customData"));
             }
-
-            if (result.has("userId")) {
-                gleapSessionProperties.setUserId(result.getString("userId"));
-            }
-        } catch (Exception id) {
-
+        } catch (JSONException error) {
+            GleapLog.w("Could not read every session field", error);
         }
 
         return gleapSessionProperties;
@@ -285,6 +329,22 @@ public class GleapSessionProperties {
 
         if (this.userId == null || !this.userId.equals(other.userId)) {
             return false;
+        }
+
+        // An identity token (JWT) is part of the identify: a token that says something new (another
+        // claim or key) is sent again even when nothing else changed. Compared by what it says, so
+        // a token re-minted per app start for the same user and data is not sent again. (A legacy
+        // hash is not compared, as before.)
+        if (GleapUserJwt.isUserJwt(other.getHash())) {
+            String otherFingerprint = GleapUserJwt.identityFingerprint(other.getHash());
+            if (otherFingerprint == null || !otherFingerprint.equals(GleapUserJwt.identityFingerprint(this.getHash()))) {
+                return false;
+            }
+        }
+
+        // setUserJwt sends no contact fields: the user id and the token are all there is.
+        if (other.jwtOnly) {
+            return true;
         }
 
         if (this.getName() != null && other.getName() != null && !this.getName().equals(other.getName())) {

@@ -7,6 +7,11 @@ import android.graphics.Color;
 import android.icu.text.RelativeDateTimeFormatter;
 import android.icu.util.ULocale;
 import android.os.Build;
+import android.view.View;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -20,6 +25,12 @@ import java.util.TimeZone;
  * independent of the OS appearance.
  */
 class GleapNotificationStyle {
+    private static final int LAUNCHER_SIZE_DP = 54;
+    // What a message card needs besides its text: 12dp to the top of the screen, the close
+    // button's 9dp overhang, the 17dp the older cards of a stack peek out, the card's 12dp
+    // padding twice and the sender line with its 3dp gap.
+    private static final int CARD_CHROME_DP = 83;
+
 
     static int backgroundColor() {
         try {
@@ -61,14 +72,41 @@ class GleapNotificationStyle {
         if (isDarkTheme()) {
             return Color.argb(26, 255, 255, 255);
         }
-        return Color.argb(10, 0, 0, 0);
+        return Color.argb(26, 0, 0, 0);
     }
 
-    // The card corner radius, derived from the project's border radius setting
-    // exactly like the web widget's containerRadius.
+    // The reply buttons' hairline: lighter than the card's on a light theme.
+    static int buttonHairlineColor() {
+        return isDarkTheme() ? Color.argb(26, 255, 255, 255) : Color.argb(18, 0, 0, 0);
+    }
+
+    // The message text of a chat message's card: Intercom's near-black on a light theme.
+    static int messageTextColor() {
+        return isDarkTheme() ? contrastColor() : Color.rgb(0x14, 0x16, 0x1A);
+    }
+
+    // The sender and time line under a chat message.
+    static int metaTextColor() {
+        return isDarkTheme() ? subTextColor() : Color.rgb(0x6C, 0x6F, 0x74);
+    }
+
+    static int primaryColor() {
+        try {
+            return Color.parseColor(GleapConfig.getInstance().getColor());
+        } catch (Exception exp) {
+            return Color.BLACK;
+        }
+    }
+
+    // Black or white, whichever reads on the given colour (the web widget's calculateContrast).
+    static int contrastOf(int color) {
+        double yiq = ((Color.red(color) * 299d) + (Color.green(color) * 587d) + (Color.blue(color) * 114d)) / 1000d;
+        return yiq >= 160d ? Color.BLACK : Color.WHITE;
+    }
+
+    // The card corner radius: the project's border radius setting itself, as the web widget's cards.
     static int containerRadiusPx(Activity activity) {
-        int containerRadius = Math.round(GleapConfig.getInstance().getBorderRadius() * 0.8f);
-        return convertDpToPixel(containerRadius, activity);
+        return convertDpToPixel(GleapConfig.getInstance().getBorderRadius(), activity);
     }
 
     // The bot's avatar is a rounded rectangle rather than a circle — the same
@@ -92,6 +130,53 @@ class GleapNotificationStyle {
         } catch (Exception exp) {
             return convertDpToPixel(320, activity);
         }
+    }
+
+    /**
+     * The height left for a message's text, in dp, so that its card and the button row under
+     * it stay on screen above the launcher.
+     */
+    static float freeMessageHeightDp(Activity activity, View buttonRow, int buttonRowGapDp) {
+        try {
+            float density = activity.getResources().getDisplayMetrics().density;
+            float buttons = 0f;
+            if (buttonRow != null) {
+                buttonRow.measure(View.MeasureSpec.makeMeasureSpec(stackWidthPx(activity), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                buttons = buttonRowGapDp + buttonRow.getMeasuredHeight() / density;
+            }
+            return usableScreenHeightPx(activity) / density - spaceUnderStackDp() - buttons - CARD_CHROME_DP;
+        } catch (Exception exp) {
+            // Without a measurable window the card keeps its longest form.
+            return Float.MAX_VALUE;
+        }
+    }
+
+    // The window's height without the system bars and a display cutout.
+    private static int usableScreenHeightPx(Activity activity) {
+        View decor = activity.getWindow().getDecorView();
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
+        if (decor.getHeight() > 0 && insets != null) {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            return decor.getHeight() - bars.top - bars.bottom;
+        }
+        // Not laid out yet: the display's height, less a status bar.
+        return activity.getResources().getDisplayMetrics().heightPixels - convertDpToPixel(24, activity);
+    }
+
+    // What sits under the stack, as GleapNotificationStack anchors it: the round launcher with
+    // its offset and a 15dp gap, or the edge margin.
+    private static float spaceUnderStackDp() {
+        GleapConfig config = GleapConfig.getInstance();
+        GleapOverlayManager overlay = GleapOverlayManager.getInstance();
+        boolean launcherShown = overlay.showFab && !config.isHideFeedbackButton() && overlay.button.container != null;
+        WidgetPosition position = config.getWidgetPosition();
+        boolean roundLauncher = position == WidgetPosition.BOTTOM_LEFT || position == WidgetPosition.BOTTOM_RIGHT;
+        int containerOffsetY = config.getNotificationContainerOffsetY();
+        if (launcherShown && roundLauncher) {
+            return config.getButtonY() + LAUNCHER_SIZE_DP + 15 + containerOffsetY;
+        }
+        return Math.max(20, config.getButtonY()) + containerOffsetY;
     }
 
     // The stack frame's one fixed height: tall enough for any expanded stack

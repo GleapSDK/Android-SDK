@@ -1,11 +1,14 @@
 package io.gleap;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -50,6 +53,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import org.json.JSONObject;
 
+import java.io.File;
 import java.lang.ref.WeakReference;
 
 import gleap.io.gleap.R;
@@ -96,6 +100,9 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
     private Insets imeInsets = Insets.NONE;
     private boolean isImeVisible = false;
     private int lockedScrollY = 0;
+    // The system draws this window edge to edge and never resizes it for the keyboard: only the
+    // insets padding makes room for it (see usesKeyboardPaddingOnly).
+    private boolean keyboardPaddingOnly = false;
     // The widget answered its first ping, so it listens for config updates.
     private boolean widgetPinged = false;
     // Closed so the customer can capture the app: to the app the widget stays open (no
@@ -104,6 +111,8 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
 
     private final GleapWebPermissions webPermissions = new GleapWebPermissions(this);
     private final GleapFileChooser fileChooser = new GleapFileChooser();
+    // Opens the conversation's protected files; created on first use.
+    private GleapProtectedFiles protectedFiles;
 
     // Register the ActivityResultLaunchers at the class level
     private final ActivityResultLauncher<Intent> imagePickerLauncher = registerForActivityResult(
@@ -179,13 +188,12 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
         isActive = true;
 
         try {
             setUpBackNavigation();
             setUpWindow();
-
-            super.onCreate(savedInstanceState);
             GleapOverlayManager.getInstance().clearMessages();
 
             setContentView(R.layout.activity_gleap_main);
@@ -261,12 +269,17 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
     }
 
     private void setUpWindow() {
-        this.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        keyboardPaddingOnly = usesKeyboardPaddingOnly();
         try {
-            if (Build.VERSION.SDK_INT >= 36) {
-                // Android 16+: ADJUST_NOTHING so the system doesn't resize/pan the
-                // translucent activity when the keyboard opens – we handle IME insets
-                // ourselves via the WindowInsetsListener below.
+            this.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        } catch (Exception ignore) {
+            // Theme or delegate may already have configured the window features.
+        }
+        try {
+            if (keyboardPaddingOnly) {
+                // Edge to edge: ADJUST_NOTHING so the system doesn't pan the translucent
+                // activity on top of our padding when the keyboard opens – we handle IME
+                // insets ourselves via the WindowInsetsListener below.
                 getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
             } else {
                 getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -275,10 +288,11 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
                 getSupportActionBar().hide();
             }
         } catch (Exception ex) {
+            // Ignore window mode errors on unusual OEM windows.
         }
 
-        if (Build.VERSION.SDK_INT >= 36) {
-            // Prevent Android 16's DecorView auto-scroll (ViewRootImpl.scrollToRectOrFocus)
+        if (keyboardPaddingOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            // Prevent the DecorView auto-scroll (ViewRootImpl.scrollToRectOrFocus)
             // which pans the translucent activity upward when the keyboard opens,
             // exposing the host app underneath.
             final View decorView = getWindow().getDecorView();
@@ -291,7 +305,32 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
     }
 
     /**
-     * Pads the WebView container by the system bars and the keyboard; on Android 16+ also keeps
+     * Whether the system lays this window out edge to edge: Android 16+, and Android 15 when the
+     * app targets 35+ and did not opt out. It then never resizes the window for the keyboard,
+     * so ADJUST_RESIZE only pans the window on top of our padding (form pushed far too high).
+     */
+    private boolean usesKeyboardPaddingOnly() {
+        if (Build.VERSION.SDK_INT >= 36) {
+            return true;
+        }
+        if (Build.VERSION.SDK_INT < 35 || getApplicationInfo().targetSdkVersion < 35) {
+            return false;
+        }
+        try {
+            TypedArray attrs = getTheme().obtainStyledAttributes(
+                    new int[]{android.R.attr.windowOptOutEdgeToEdgeEnforcement});
+            try {
+                return !attrs.getBoolean(0, false);
+            } finally {
+                attrs.recycle();
+            }
+        } catch (Exception ignore) {
+            return true;
+        }
+    }
+
+    /**
+     * Pads the WebView container by the system bars and the keyboard; edge to edge it also keeps
      * the page from scrolling when the keyboard opens.
      */
     private void setUpInsets(FrameLayout webViewContainer) {
@@ -317,7 +356,7 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
                     // The card survey's dim bands follow the padding.
                     view.invalidate();
 
-                    if (Build.VERSION.SDK_INT >= 36) {
+                    if (keyboardPaddingOnly) {
                         boolean nowImeVisible = ime.bottom > 0;
                         if (nowImeVisible && !isImeVisible) {
                             isImeVisible = true;
@@ -339,7 +378,7 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
         // Read the night mode from this activity: the host activity is
         // already paused, and this one reflects the app's night mode too.
         GleapThemeHelper.getInstance().checkNightMode(this);
-        int backgroundColor = Color.parseColor(GleapConfig.getInstance().getBackgroundColor());
+        int backgroundColor = parseColorSafe(GleapConfig.getInstance().getBackgroundColor(), Color.WHITE);
         View progressHeaderView = findViewById(R.id.gleap_progressBarHeader);
         FrameLayout loaderView = findViewById(R.id.loader);
 
@@ -581,6 +620,15 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
         }
     }
 
+    private static int parseColorSafe(String color, int fallback) {
+        try {
+            return Color.parseColor(color);
+        } catch (Exception ignore) {
+            // Invalid remote color falls back to a safe default.
+            return fallback;
+        }
+    }
+
     static boolean isLightColor(String color) {
         try {
             int value = Color.parseColor(color);
@@ -781,15 +829,17 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
         }
 
         try {
-            webView.removeJavascriptInterface("GleapJSBridge");
-            webView.stopLoading();
-            webView.clearHistory();
-            webView.clearCache(true);
-            webView.onPause();
-            webView.removeAllViews();
-            webView.destroyDrawingCache();
-            webView.destroy();
-            webView = null;
+            if (webView != null) {
+                webView.removeJavascriptInterface("GleapJSBridge");
+                webView.stopLoading();
+                webView.clearHistory();
+                webView.clearCache(true);
+                webView.onPause();
+                webView.removeAllViews();
+                webView.destroyDrawingCache();
+                webView.destroy();
+                webView = null;
+            }
 
             if (openFileLauncher != null) {
                 openFileLauncher.unregister();
@@ -805,21 +855,24 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
                 GleapCallbacks.getInstance().setCallCloseCallback(null);
             }
 
-            if (this.exitIfNeverLoaded != null) {
-                this.handler.removeCallbacks(this.exitIfNeverLoaded);
-                this.exitIfNeverLoaded = null;
+            if (this.handler != null) {
+                if (this.exitIfNeverLoaded != null) {
+                    this.handler.removeCallbacks(this.exitIfNeverLoaded);
+                    this.exitIfNeverLoaded = null;
+                }
+                if (this.showSurveyLoader != null) {
+                    this.handler.removeCallbacks(this.showSurveyLoader);
+                    this.showSurveyLoader = null;
+                }
+                this.handler = null;
             }
-            if (this.showSurveyLoader != null) {
-                this.handler.removeCallbacks(this.showSurveyLoader);
-                this.showSurveyLoader = null;
-            }
-            this.handler = null;
 
             if (!recreating && callerActivity != null && callerActivity.get() != null) {
                 callerActivity.clear();
             }
 
         } catch (Error | Exception ignore) {
+            // Never fail activity teardown.
         }
 
         super.onDestroy();
@@ -828,6 +881,8 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
     private void initBrowser() {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
         settings.setDomStorageEnabled(true);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
@@ -904,6 +959,10 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
     private class GleapWebViewClient extends WebViewClient {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            // A protected file needs the file session: a browser only gets a 403.
+            if (protectedFiles().open(url, null)) {
+                return true;
+            }
             return GleapExternalLinks.openOutside(GleapMainActivity.this, url, GleapConfig.getInstance().getiFrameUrl());
         }
 
@@ -926,17 +985,18 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
         }
 
         private void showNoInternetDialog() {
-            webView.setVisibility(View.GONE);
+            if (isFinishing()) {
+                return;
+            }
+            if (webView != null) {
+                webView.setVisibility(View.GONE);
+            }
 
             AlertDialog alertDialog = new AlertDialog.Builder(GleapMainActivity.this).setPositiveButton("Ok", new DialogInterface.OnClickListener() {
                 @Override
                 public void onClick(DialogInterface dialogInterface, int i) {
-                    if (GleapCallbacks.getInstance().getWidgetClosedCallback() != null) {
-                        GleapCallbacks.getInstance().getWidgetClosedCallback().invoke();
-                    }
                     GleapDetectorUtil.resumeAllDetectors();
                     closeMainGleapActivity();
-
                 }
             }).create();
 
@@ -945,6 +1005,57 @@ public class GleapMainActivity extends AppCompatActivity implements OnHttpRespon
             try {
                 alertDialog.show();
             } catch (Exception ex) {
+                // Activity window may have been detached before the dialog appeared.
+            }
+        }
+    }
+
+    /**
+     * Opens the conversation's protected files (open-protected-file and links to them). Main
+     * thread only.
+     */
+    GleapProtectedFiles protectedFiles() {
+        if (protectedFiles == null) {
+            protectedFiles = new GleapProtectedFiles(getCacheDir(), new GleapProtectedFiles.Viewer() {
+                @Override
+                public void show(File file, String mimeType) {
+                    showProtectedFile(file, mimeType);
+                }
+            });
+        }
+        return protectedFiles;
+    }
+
+    /**
+     * Hands a downloaded protected file to the app that views its type (read access to this one
+     * file only), or to the share sheet (save to Files or Drive, send) when no app views it.
+     */
+    private void showProtectedFile(File file, String mimeType) {
+        if (isFinishing()) {
+            return;
+        }
+        Uri uri;
+        try {
+            uri = GleapFileProvider.getUriForFile(this, GleapFileProvider.authority(this), file);
+        } catch (IllegalArgumentException e) {
+            GleapLog.w("Could not create a content URI for the protected file", e);
+            return;
+        }
+        Intent view = new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, mimeType)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(view);
+        } catch (ActivityNotFoundException noViewer) {
+            Intent send = new Intent(Intent.ACTION_SEND)
+                    .setType(mimeType)
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newRawUri(file.getName(), uri));
+            try {
+                startActivity(Intent.createChooser(send, file.getName()));
+            } catch (ActivityNotFoundException noSharer) {
+                GleapLog.w("No app can open or share the protected file");
             }
         }
     }

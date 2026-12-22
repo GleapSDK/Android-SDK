@@ -19,10 +19,11 @@ import java.util.Set;
  */
 final class GleapExternalLinks {
     // Schemes that reach the app's own data (file:, content:), run script (javascript:,
-    // data:) or describe arbitrary intents (intent:). http(s), mailto, tel, gleap: and other
-    // app schemes stay allowed: help-center links may deep-link into the app.
+    // data:) or describe arbitrary intents (intent:), and blob: URLs, which only exist inside
+    // their page (as an app link they closed the widget). http(s), mailto, tel, gleap: and
+    // other app schemes stay allowed: help-center links may deep-link into the app.
     private static final Set<String> BLOCKED_SCHEMES =
-            new HashSet<>(Arrays.asList("intent", "file", "content", "javascript", "data"));
+            new HashSet<>(Arrays.asList("intent", "file", "content", "javascript", "data", "blob"));
 
     private GleapExternalLinks() {
     }
@@ -43,6 +44,9 @@ final class GleapExternalLinks {
      * characters around it are ignored, as browsers do.
      */
     static String scheme(String url) {
+        if (url == null) {
+            return null;
+        }
         String trimmed = url.replaceAll("[\\t\\n\\r]", "");
         int start = 0;
         while (start < trimmed.length() && trimmed.charAt(start) <= ' ') {
@@ -65,6 +69,13 @@ final class GleapExternalLinks {
     }
 
     /**
+     * Whether {@code url} shares the same scheme, host and port as {@code ownUrl}.
+     */
+    static boolean isOwnOrigin(String url, String ownUrl) {
+        return GleapCapture.sameOrigin(url, ownUrl);
+    }
+
+    /**
      * For {@code WebViewClient.shouldOverrideUrlLoading}: opens urls that are not under
      * {@code ownUrl} with the app that handles them.
      *
@@ -77,7 +88,10 @@ final class GleapExternalLinks {
                 GleapLog.w("Blocked a link with a disallowed scheme");
                 return true;
             }
-            if (!url.contains(ownUrl)) {
+            if (!isOwnOrigin(url, ownUrl)) {
+                if (activity == null) {
+                    return true;
+                }
                 Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
                 // No resolveActivity check: since Android 11 it finds nothing for most links
                 // unless the app declares <queries>, so the links were silently dropped.
@@ -89,6 +103,7 @@ final class GleapExternalLinks {
                 return true;
             }
         } catch (Error | Exception ignore) {
+            // Never crash the WebView client on malformed links or activity launch errors.
         }
         return false;
     }

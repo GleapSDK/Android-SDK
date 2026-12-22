@@ -1,6 +1,8 @@
 package io.gleap;
 
+import android.app.Application;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.util.DisplayMetrics;
 
 public class GleapHelper {
@@ -27,12 +29,28 @@ public class GleapHelper {
     }
 
     /**
-     * Returns the device type for Android devices.
-     * 
-     * @return "mobile" for all Android devices
+     * Returns the device type for Android devices ({@code "tablet"} when smallest screen width is
+     * at least 600dp, otherwise {@code "mobile"}).
+     *
+     * @return {@code "tablet"} or {@code "mobile"}
      */
     public static String getDeviceType() {
+        try {
+            Application app = GleapInitializer.getApplication();
+            if (app != null && app.getResources() != null) {
+                Configuration config = app.getResources().getConfiguration();
+                if (config != null) {
+                    return isTabletSmallestWidthDp(config.smallestScreenWidthDp) ? "tablet" : "mobile";
+                }
+            }
+        } catch (Exception ignore) {
+            // Fall back to mobile if application resources cannot be read.
+        }
         return "mobile";
+    }
+
+    static boolean isTabletSmallestWidthDp(int smallestScreenWidthDp) {
+        return smallestScreenWidthDp >= 600;
     }
 
 }

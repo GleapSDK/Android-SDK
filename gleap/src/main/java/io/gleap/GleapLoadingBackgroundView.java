@@ -12,9 +12,12 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.view.View;
 
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -46,6 +49,8 @@ class GleapLoadingBackgroundView extends View {
     private static final float HEADER_HEIGHT_DP = 360f;
     private static final float DOCKED_TAB_BAR_DP = 80f;
     private static final int IMAGE_FADE_IN_MS = 250;
+    private static final int MAX_IMAGE_DOWNLOAD_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_IMAGE_DIMENSION_PX = 2048;
 
     // BG.svg blob polygons (viewBox 403x598, straight segments only).
     private static final float[][] BLOB_HEADER = {{0, 0}, {403, 0}, {403, 308.5f}, {350.5f, 298.5f}, {294, 298.5f}, {144.5f, 250}, {78.5f, 152.5f}, {27, 125}, {0, 104}};
@@ -124,6 +129,12 @@ class GleapLoadingBackgroundView extends View {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         blobBitmap = null; // re-render for the new size
+    }
+
+    private static void recycleBitmap(Bitmap bitmap) {
+        if (bitmap != null && !bitmap.isRecycled()) {
+            bitmap.recycle();
+        }
     }
 
     @Override
@@ -312,10 +323,14 @@ class GleapLoadingBackgroundView extends View {
     // backdrop blur (verified against a reference gaussian; a single mild
     // downscale leaves the polygons visibly sharp).
     private Bitmap renderBlurredBlobs(int w, int h) {
+        Bitmap quarter = null;
+        Bitmap tiny = null;
+        Bitmap up1 = null;
+        Bitmap up2 = null;
         try {
             int qw = Math.max(1, w / 4);
             int qh = Math.max(1, h / 4);
-            Bitmap quarter = Bitmap.createBitmap(qw, qh, Bitmap.Config.ARGB_8888);
+            quarter = Bitmap.createBitmap(qw, qh, Bitmap.Config.ARGB_8888);
             Canvas quarterCanvas = new Canvas(quarter);
             quarterCanvas.drawColor(backgroundColor);
             float scale = qw / 403f;
@@ -330,11 +345,32 @@ class GleapLoadingBackgroundView extends View {
             int cell = Math.max(8, Math.round(76f * density));
             int tw = Math.max(2, w / cell);
             int th = Math.max(2, h / cell);
-            Bitmap tiny = Bitmap.createScaledBitmap(quarter, tw, th, true);
-            Bitmap up1 = Bitmap.createScaledBitmap(tiny, tw * 4, th * 4, true);
-            Bitmap up2 = Bitmap.createScaledBitmap(up1, tw * 16, th * 16, true);
-            return Bitmap.createScaledBitmap(up2, w, h, true);
-        } catch (Exception ex) {
+            tiny = Bitmap.createScaledBitmap(quarter, tw, th, true);
+            if (tiny != quarter) {
+                recycleBitmap(quarter);
+                quarter = null;
+            }
+            up1 = Bitmap.createScaledBitmap(tiny, tw * 4, th * 4, true);
+            if (up1 != tiny) {
+                recycleBitmap(tiny);
+                tiny = null;
+            }
+            up2 = Bitmap.createScaledBitmap(up1, tw * 16, th * 16, true);
+            if (up2 != up1) {
+                recycleBitmap(up1);
+                up1 = null;
+            }
+            Bitmap result = Bitmap.createScaledBitmap(up2, w, h, true);
+            if (result != up2) {
+                recycleBitmap(up2);
+                up2 = null;
+            }
+            return result;
+        } catch (Exception | OutOfMemoryError ex) {
+            recycleBitmap(quarter);
+            recycleBitmap(tiny);
+            recycleBitmap(up1);
+            recycleBitmap(up2);
             return null;
         }
     }
@@ -390,36 +426,98 @@ class GleapLoadingBackgroundView extends View {
         return (Math.max(0, Math.min(255, alpha)) << 24) | (color & 0x00FFFFFF);
     }
 
+    static int computeInSampleSize(int rawWidth, int rawHeight, int reqWidth, int reqHeight) {
+        int inSampleSize = 1;
+        if (rawWidth <= 0 || rawHeight <= 0 || reqWidth <= 0 || reqHeight <= 0) {
+            return inSampleSize;
+        }
+        int halfHeight = rawHeight / 2;
+        int halfWidth = rawWidth / 2;
+        while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+            inSampleSize *= 2;
+        }
+        return inSampleSize;
+    }
+
+    private static byte[] readCappedBytes(InputStream inputStream, int maxBytes) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int total = 0;
+        int read;
+        while ((read = inputStream.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                return null;
+            }
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static Bitmap decodeDownsampled(byte[] bytes, int maxWidth, int maxHeight) {
+        if (bytes == null || bytes.length == 0) {
+            return null;
+        }
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxWidth, maxHeight);
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+    }
+
     private void loadImageAsync(final String urlString) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        final int targetW = Math.min(MAX_IMAGE_DIMENSION_PX, Math.max(1, dm.widthPixels));
+        final int targetH = Math.min(MAX_IMAGE_DIMENSION_PX, Math.max(1, dm.heightPixels));
+        final WeakReference<GleapLoadingBackgroundView> viewRef = new WeakReference<>(this);
+
         new Thread(new Runnable() {
             @Override
             public void run() {
                 HttpURLConnection connection = null;
+                InputStream inputStream = null;
                 try {
                     URL url = new URL(urlString);
                     connection = (HttpURLConnection) url.openConnection();
                     connection.setConnectTimeout(10000);
                     connection.setReadTimeout(10000);
-                    InputStream inputStream = connection.getInputStream();
-                    final Bitmap bitmap = BitmapFactory.decodeStream(inputStream);
-                    inputStream.close();
-                    if (bitmap != null) {
-                        post(new Runnable() {
-                            @Override
-                            public void run() {
-                                imageBitmap = bitmap;
-                                imageLoadedAt = SystemClock.uptimeMillis();
-                                invalidate();
-                            }
-                        });
+                    inputStream = connection.getInputStream();
+                    byte[] bytes = readCappedBytes(inputStream, MAX_IMAGE_DOWNLOAD_BYTES);
+                    final Bitmap bitmap = decodeDownsampled(bytes, targetW, targetH);
+                    if (bitmap == null) {
+                        return;
                     }
-                } catch (Exception ignore) {
+                    final GleapLoadingBackgroundView view = viewRef.get();
+                    if (view == null) {
+                        return;
+                    }
+                    view.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            view.imageBitmap = bitmap;
+                            view.imageLoadedAt = SystemClock.uptimeMillis();
+                            view.invalidate();
+                        }
+                    });
+                } catch (Exception | OutOfMemoryError ignore) {
+                    // Fall back to the solid background color when image loading or decoding fails.
                 } finally {
+                    if (inputStream != null) {
+                        try {
+                            inputStream.close();
+                        } catch (Exception ignore) {
+                            // Ignore stream close errors.
+                        }
+                    }
                     if (connection != null) {
                         connection.disconnect();
                     }
                 }
             }
-        }).start();
+        }, "gleap-loader-bg-image").start();
     }
 }

@@ -220,7 +220,8 @@ final class GleapCapture {
 
     /**
      * Whether {@code url} has the scheme, host and port of {@code expectedUrl} (the widget url).
-     * Used to accept capture commands only from the Gleap messenger page.
+     * Used to accept capture commands only from the Gleap messenger page. A page configured with
+     * http may have moved to https on the same host.
      */
     static boolean sameOrigin(String url, String expectedUrl) {
         if (url == null || expectedUrl == null) {
@@ -233,14 +234,14 @@ final class GleapCapture {
             if (!scheme.equals("https") && !scheme.equals("http")) {
                 return false;
             }
-            if (!scheme.equals(expected.getProtocol().toLowerCase(Locale.ROOT))) {
-                return false;
-            }
+            String expectedScheme = expected.getProtocol().toLowerCase(Locale.ROOT);
+            boolean movedToHttps = expectedScheme.equals("http") && port(expected) == 80
+                    && scheme.equals("https") && port(actual) == 443;
             String host = actual.getHost();
             if (host == null || host.isEmpty() || !host.equalsIgnoreCase(expected.getHost())) {
                 return false;
             }
-            return port(actual) == port(expected);
+            return movedToHttps || (scheme.equals(expectedScheme) && port(actual) == port(expected));
         } catch (Exception e) {
             return false;
         }

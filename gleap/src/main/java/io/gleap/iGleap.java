@@ -47,8 +47,8 @@ interface iGleap {
     /**
      * Opens the conversation of a protected file from an emailed file link (authenticated
      * conversation files). The email links to your app's URL with a {@code gleapFile} query
-     * parameter; pass that URL here when your app handles it (e.g. as an App Link), and identify
-     * the user with their user hash as usual. Once the SDK has a file session, it opens the
+     * parameter; pass that URL here when your app handles it (e.g. as an App Link), and sign the
+     * user in with {@link #setUserJwt(String)} as usual. Once the SDK has a file session, it opens the
      * file's conversation if the identified user may see it; otherwise nothing happens.
      *
      * @param url the link that was opened, e.g. {@code https://app.example.com/?gleapFile=<file id>}
@@ -226,6 +226,7 @@ interface iGleap {
      * @author Gleap
      * @deprecated use {@link #identifyContact(String)} instead.
      */
+    @Deprecated
     void identifyUser(String id);
 
     /**
@@ -235,6 +236,7 @@ interface iGleap {
      * @author Gleap
      * @deprecated use {@link #identifyContact(String, GleapSessionProperties)} instead.
      */
+    @Deprecated
     void identifyUser(String id, GleapSessionProperties gleapSessionProperties);
 
     /**
@@ -244,10 +246,12 @@ interface iGleap {
      * @author Gleap
      * @deprecated use {@link #identifyContact(String, GleapSessionProperties)} instead.
      */
+    @Deprecated
     void identifyUser(String id, GleapSessionProperties gleapSessionProperties, JSONObject customData);
 
     /**
-     * Identifies a contact.
+     * Identifies a contact. Without an identity token the contact is unsigned; to sign the user
+     * in, use {@link #setUserJwt(String)}.
      *
      * @param id The updated user data.
      * @author Gleap
@@ -255,7 +259,8 @@ interface iGleap {
     void identifyContact(String id);
 
     /**
-     * Identifies a contact with data.
+     * Identifies a contact with data. Without an identity token the contact is unsigned; to sign
+     * the user in, use {@link #setUserJwt(String)}.
      *
      * @param gleapSessionProperties The updated user data.
      * @author Gleap
@@ -307,7 +312,62 @@ interface iGleap {
     void setDisableEnvData(boolean disableEnvData);
 
     /**
-     * Clears a user session.
+     * Identifies the user with an identity token: an HS256 JWT your backend signs with an
+     * identity key (Settings → Security → Customer identity → Identity keys). The token is the
+     * whole identify: its {@code userId} (or {@code user_id}) claim names the user and every other
+     * claim lands on the contact as signed data; no other contact field is sent and no separate
+     * identify call is needed. Call it after login and on every app start of a logged-in user;
+     * call {@link #clearIdentity()} on logout. The token is kept in
+     * memory only and sent again whenever it changes. A token that is not a JWT (three base64url
+     * parts), has no user id or is longer than 4096 characters is refused with a log line and
+     * nothing is sent. See https://docs.gleap.ai/en/articles/709-customer-identity
+     *
+     * @param token the identity token (JWT) from your backend
+     */
+    void setUserJwt(String token);
+
+    /**
+     * Sets the provider that fetches a fresh identity token from your backend. Gleap calls it
+     * when the server answers that the token expired (and retries once with the new token), and
+     * before it sends the identify again (file session refresh, replay) when the token expires
+     * within 5 minutes. It is also asked once per app start to sign the session again when the
+     * server reports Signed mode without a valid grant and no token was passed to
+     * {@link #setUserJwt(String)} (the token is kept in memory only, so an app restart has none);
+     * its token is then sent like one passed to setUserJwt. One call at a time; a call without an
+     * answer within 10 seconds counts as failed, and after a failure Gleap waits 30 seconds before
+     * it asks again. Pass null to {@code callback.onToken} when fetching failed (nothing is sent).
+     * Can be set before or after {@code Gleap.initialize}. {@link #clearIdentity()} keeps the
+     * provider; pass null here to remove it.
+     *
+     * @param provider fetches the token and passes it to {@code callback.onToken(token)}
+     */
+    void setUserJwtProvider(GleapUserJwtProvider provider);
+
+    /**
+     * Stores per-user tokens on the signed contact that your API tools may send to your backend
+     * on this user's behalf ({@code {{session.authTokens.<name>}}}). Each call replaces the named
+     * tokens; a null value removes a token. Names start with a letter and use letters, digits,
+     * {@code _} and {@code -} (at most 40 characters). Needs a signed identity
+     * ({@link #setUserJwt(String)}). Kept in memory only and sent again after the next signed
+     * identify on a new session; {@link #clearIdentity()} drops them.
+     *
+     * @param tokens the tokens by name; a null value removes one
+     */
+    void setAuthTokens(java.util.Map<String, String> tokens);
+
+    /**
+     * Caps how long a signed session lasts: the grant a signed identify returns expires after
+     * this many milliseconds, or at the project's session maximum when that is shorter. Sent with
+     * every identify; set it before {@link #setUserJwt(String)}. Pass 0 to use the project's
+     * maximum.
+     *
+     * @param milliseconds the session duration in milliseconds
+     */
+    void setSessionDuration(long milliseconds);
+
+    /**
+     * Clears a user session, its identity token and auth tokens; call it on logout. The JWT
+     * provider stays set.
      *
      * @author Gleap
      */
@@ -605,7 +665,7 @@ interface iGleap {
     /**
      * This is called, when the config is received from the server. The config is loaded once per
      * process: a callback set after it was loaded is called once with the loaded config, posted
-     * to the main thread. Calling {@link Gleap#initialize} again with the same SDK key hands the
+     * to the main thread. Calling {@link Gleap#initialize} again with the same Project ID hands the
      * loaded config to the set callback again, like on iOS.
      *
      * @param configLoadedCallback callback which is called
@@ -615,7 +675,7 @@ interface iGleap {
     /**
      * This is called, when Gleap got initialized (the config was received from the server). A
      * callback set after that is called once, posted to the main thread. Calling
-     * {@link Gleap#initialize} again with the same SDK key calls the set callback again, like on
+     * {@link Gleap#initialize} again with the same Project ID calls the set callback again, like on
      * iOS.
      *
      * @param initializedCallback callback which is called

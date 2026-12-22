@@ -41,9 +41,11 @@ import io.gleap.callbacks.ErrorCallback;
 public class Gleap implements iGleap {
     // Created with the class: getInstance() is called from several threads.
     private static final Gleap instance = new Gleap();
-    public static JSONArray blacklist = new JSONArray();
-    public static JSONArray propsToIgnore = new JSONArray();
+    public static volatile JSONArray blacklist = new JSONArray();
+    public static volatile JSONArray propsToIgnore = new JSONArray();
     public static boolean internalCloseWidgetOnExternalLinkOpen = false;
+    // setUserJwt before initialize: sent once the SDK starts (memory only).
+    private static volatile String pendingUserJwt;
 
     private Gleap() {
     }
@@ -60,11 +62,13 @@ public class Gleap implements iGleap {
     /**
      * Auto-configures the Gleap SDK from the remote config.
      *
-     * @param sdkKey      The SDK key, which can be found on dashboard.Gleap.io
+     * @param projectId   The Project ID of your Gleap project (formerly called "SDK key" or "API
+     *                    key"; existing keys keep working unchanged). Find it in the Gleap
+     *                    dashboard under Settings → Project → General.
      * @param application used to have context and access to take screenshot
      */
-    public static void initialize(String sdkKey, Application application) {
-        GleapInitializer.initialize(sdkKey, application);
+    public static void initialize(String projectId, Application application) {
+        GleapInitializer.initialize(projectId, application);
     }
 
     public void processOpenPushActions() {
@@ -100,9 +104,9 @@ public class Gleap implements iGleap {
     /**
      * Opens the conversation of a protected file from an emailed file link (authenticated
      * conversation files). The email links to your app's URL with a {@code gleapFile} query
-     * parameter; pass that URL here when your app handles it (e.g. as an App Link), and identify
-     * the user with their user hash as usual. Once the SDK has a file session (from a verified
-     * identify), it asks the API for the file's conversation and opens it if the identified user
+     * parameter; pass that URL here when your app handles it (e.g. as an App Link), and sign the
+     * user in with {@link #setUserJwt(String)} as usual. Once the SDK has a file session (from a
+     * signed identify), it asks the API for the file's conversation and opens it if the identified user
      * may see it; otherwise the link is dropped silently. A logout drops a link that was not
      * opened yet.
      *
@@ -451,12 +455,14 @@ public class Gleap implements iGleap {
     }
 
     /**
-     * Updates a session's user data.
+     * Updates a session's user data. Without an identity token the contact is unsigned; to sign
+     * the user in, use {@link #setUserJwt(String)}.
      *
      * @param id Id of the user.
      * @author Gleap
      */
     @Override
+    @Deprecated
     public void identifyUser(String id) {
         try {
             if (GleapSessionController.getInstance() != null) {
@@ -472,13 +478,15 @@ public class Gleap implements iGleap {
     }
 
     /**
-     * Updates a session's user data.
+     * Updates a session's user data. Without an identity token the contact is unsigned; to sign
+     * the user in, use {@link #setUserJwt(String)}.
      *
      * @param id                     Id of the user.
      * @param gleapSessionProperties The updated user data.
      * @author Gleap
      */
     @Override
+    @Deprecated
     public void identifyUser(String id, GleapSessionProperties gleapSessionProperties) {
         try {
             if (GleapSessionController.getInstance() != null) {
@@ -492,6 +500,7 @@ public class Gleap implements iGleap {
     }
 
     @Override
+    @Deprecated
     public void identifyUser(String id, GleapSessionProperties gleapSessionProperties, JSONObject customData) {
         try {
             if (GleapSessionController.getInstance() != null) {
@@ -510,7 +519,8 @@ public class Gleap implements iGleap {
     }
 
     /**
-     * Identifies a contact.
+     * Identifies a contact. Without an identity token the contact is unsigned; to sign the user
+     * in, use {@link #setUserJwt(String)}.
      *
      * @param id Id of the user.
      * @author Gleap
@@ -531,7 +541,8 @@ public class Gleap implements iGleap {
     }
 
     /**
-     * Identifies a contact with data.
+     * Identifies a contact with data. Without an identity token the contact is unsigned; to sign
+     * the user in, use {@link #setUserJwt(String)}.
      *
      * @param id                     Id of the user.
      * @param gleapSessionProperties The updated user data.
@@ -550,6 +561,127 @@ public class Gleap implements iGleap {
         }
     }
 
+    /**
+     * Identifies the user with an identity token (HS256 JWT signed by your backend). The token
+     * is the whole identify: its {@code userId} (or {@code user_id}) claim names the user, every
+     * other claim lands on the contact as signed data; no separate identify call is needed. Call
+     * it after login and on every app start of a logged-in user. Your backend signs the token with
+     * an identity key (Settings → Security → Customer identity → Identity keys). Kept in memory
+     * only. Called before {@link #initialize(String, Application)}, the token is sent once the SDK
+     * starts. See https://docs.gleap.ai/en/articles/709-customer-identity
+     *
+     * @param token the identity token (JWT) from your backend
+     */
+    @Override
+    public void setUserJwt(String token) {
+        try {
+            String userId = GleapUserJwt.userIdOf(token);
+            if (userId == null) {
+                GleapLog.w("setUserJwt expects a JWT (three base64url parts, at most 4096 characters) whose payload has a userId (or user_id). Nothing was sent.");
+                return;
+            }
+            GleapSessionController controller = GleapSessionController.getInstance();
+            if (controller == null) {
+                // Before initialize: kept and sent once the SDK starts (like iOS and JS).
+                synchronized (Gleap.class) {
+                    pendingUserJwt = token;
+                }
+                GleapLog.i("setUserJwt was called before Gleap.initialize: the token is sent once the SDK starts.");
+                return;
+            }
+            identifyWithUserJwt(controller, userId, token);
+        } catch (Error | Exception exception) {
+            handleError(exception, "setUserJwt");
+        }
+    }
+
+    private static void identifyWithUserJwt(GleapSessionController controller, String userId, String token) {
+        // The token is the whole identify: no contact fields are sent next to it.
+        GleapSessionProperties identify = new GleapSessionProperties(userId);
+        identify.setHash(token);
+        identify.jwtOnly = true;
+        controller.setPendingIdentificationAction(identify);
+        controller.executePendingUpdates();
+    }
+
+    /**
+     * Sends the token setUserJwt kept before initialize. Called by the initializer once the
+     * session controller exists.
+     */
+    static void sendPendingUserJwt() {
+        String token;
+        synchronized (Gleap.class) {
+            token = pendingUserJwt;
+            pendingUserJwt = null;
+        }
+        GleapSessionController controller = GleapSessionController.getInstance();
+        String userId = GleapUserJwt.userIdOf(token);
+        if (token == null || controller == null || userId == null) {
+            return;
+        }
+        identifyWithUserJwt(controller, userId, token);
+    }
+
+    // clearIdentity and tests.
+    static void clearPendingUserJwt() {
+        synchronized (Gleap.class) {
+            pendingUserJwt = null;
+        }
+    }
+
+    /**
+     * Sets the provider that fetches a fresh identity token when the current one expired or is
+     * about to, and once per app start to sign the session again when the server reports Signed
+     * mode without a valid grant and no token was passed to {@link #setUserJwt(String)} (the
+     * token is kept in memory only, so an app restart has none). One call at a time, 10 s
+     * timeout, 30 s pause after a failure. Can be set before or after
+     * {@link #initialize(String, Application)}.
+     *
+     * @param provider fetches the token and passes it to {@code callback.onToken(token)}
+     */
+    @Override
+    public void setUserJwtProvider(GleapUserJwtProvider provider) {
+        try {
+            GleapUserJwtProviderGate.getInstance().setProvider(provider);
+            // Set after the session answer arrived: a signed session can still be restored.
+            GleapSessionController controller = GleapSessionController.getInstance();
+            if (provider != null && controller != null) {
+                controller.identifyWithProviderForSignedModeIfNeeded();
+            }
+        } catch (Error | Exception exception) {
+            handleError(exception, "setUserJwtProvider");
+        }
+    }
+
+    /**
+     * Stores per-user tokens for your API tools on the signed contact
+     * ({@code {{session.authTokens.<name>}}}). A null value removes a token. Kept in memory only.
+     *
+     * @param tokens the tokens by name
+     */
+    @Override
+    public void setAuthTokens(java.util.Map<String, String> tokens) {
+        try {
+            GleapAuthTokens.getInstance().set(tokens);
+        } catch (Error | Exception exception) {
+            handleError(exception, "setAuthTokens");
+        }
+    }
+
+    /**
+     * Caps how long a signed session lasts (milliseconds); 0 uses the project's maximum.
+     *
+     * @param milliseconds the session duration in milliseconds
+     */
+    @Override
+    public void setSessionDuration(long milliseconds) {
+        try {
+            GleapConfig.getInstance().setSessionDuration(milliseconds);
+        } catch (Error | Exception exception) {
+            handleError(exception, "setSessionDuration");
+        }
+    }
+
     @Override
     public void updateContact(GleapSessionProperties gleapSessionProperties) {
         try {
@@ -563,13 +695,16 @@ public class Gleap implements iGleap {
     }
 
     /**
-     * Clears a user session.
+     * Clears a user session, its identity token and auth tokens; call it on logout. The JWT
+     * provider stays set.
      *
      * @author Gleap
      */
     @Override
     public void clearIdentity() {
         try {
+            // A token kept from before initialize goes too.
+            clearPendingUserJwt();
             if (GleapSessionController.getInstance() != null) {
                 GleapSessionController.getInstance().clearUserSession();
             }
@@ -1012,7 +1147,7 @@ public class Gleap implements iGleap {
     /**
      * This is called, when the config is received from the server. The config is loaded once per
      * process: a callback set after it was loaded is called once with the loaded config, posted
-     * to the main thread. Calling {@link Gleap#initialize} again with the same SDK key hands the
+     * to the main thread. Calling {@link Gleap#initialize} again with the same Project ID hands the
      * loaded config to the set callback again, like on iOS.
      *
      * @param configLoadedCallback callback which is called
@@ -1025,7 +1160,7 @@ public class Gleap implements iGleap {
     /**
      * This is called, when Gleap got initialized (the config was received from the server). A
      * callback set after that is called once, posted to the main thread. Calling
-     * {@link Gleap#initialize} again with the same SDK key calls the set callback again, like on
+     * {@link Gleap#initialize} again with the same Project ID calls the set callback again, like on
      * iOS.
      *
      * @param initializedCallback callback which is called
@@ -1374,8 +1509,7 @@ public class Gleap implements iGleap {
 
     @Override
     public void setNotificationContainerOffset(int x, int y) {
-        GleapConfig.getInstance().setNotificationContainerOffsetX(x);
-        GleapConfig.getInstance().setNotificationContainerOffsetY(y);
+        GleapErrors.guard("setNotificationContainerOffset", () -> GleapOverlayManager.getInstance().setNotificationOffset(x, y));
     }
 
     /**
@@ -1465,7 +1599,12 @@ public class Gleap implements iGleap {
     @Override
     public boolean isUserIdentified() {
         try {
-            GleapSessionProperties gleapUser = GleapSessionController.getInstance().getStoredGleapUser();
+            // The user as loaded (no keystore reads on the caller's thread); until the stored
+            // state is loaded, the store is read as before.
+            GleapSessionProperties gleapUser = GleapSessionController.getInstance().getGleapUserSession();
+            if (gleapUser == null) {
+                gleapUser = GleapSessionController.getInstance().getStoredGleapUser();
+            }
             if (gleapUser != null && gleapUser.getUserId() != null && !gleapUser.getUserId().equals("")) {
                 return true;
             }

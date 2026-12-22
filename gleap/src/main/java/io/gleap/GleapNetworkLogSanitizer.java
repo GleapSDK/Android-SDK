@@ -25,8 +25,10 @@ import java.util.regex.Pattern;
  * <ol>
  *     <li>Entries whose url contains a blacklist entry are dropped (gleap.io / gleap.ai always).</li>
  *     <li>Request and response headers named like a prop are removed.</li>
- *     <li>The credential headers authorization, proxy-authorization, cookie and set-cookie are
- *     always masked with {@value #REDACTED}.</li>
+ *     <li>Credential headers ({@link #isCredentialHeader}) are always masked with
+ *     {@value #REDACTED}.</li>
+ *     <li>Url userinfo becomes {@code ***@}; secret query and fragment parameters (token, password,
+ *     api_key, ...) are always masked.</li>
  *     <li>Keys named like a prop are removed from JSON bodies at any depth. A prop containing a dot
  *     is also a path from the body root ({@code user.password}).</li>
  *     <li>Form fields and url query parameters named like a prop are removed.</li>
@@ -42,7 +44,15 @@ final class GleapNetworkLogSanitizer {
     static final List<String> DEFAULT_BLACKLIST = Collections.unmodifiableList(Arrays.asList("gleap.io", "gleap.ai"));
 
     private static final Set<String> MASKED_HEADERS = new HashSet<>(Arrays.asList(
-            "authorization", "proxy-authorization", "cookie", "set-cookie"));
+            "authorization", "proxy-authorization", "cookie", "set-cookie",
+            "x-api-key", "api-key", "x-auth-token", "x-access-token",
+            "x-csrf-token", "x-xsrf-token", "x-session-token", "x-amz-security-token",
+            "api-token", "gleap-hash", "gleap-grant", "x-file-session"));
+    private static final Set<String> SENSITIVE_URL_PARAMS = new HashSet<>(Arrays.asList(
+            "token", "access_token", "id_token", "refresh_token",
+            "api_key", "apikey", "password", "secret", "jwt",
+            "x-amz-security-token", "x-amz-signature", "sig"));
+    private static final Pattern CONFIGURED_URL = Pattern.compile("^(https?|wss?)://[^/\\s]+", Pattern.CASE_INSENSITIVE);
     // Keys that give a request / response its shape. They are never removed by name.
     private static final Set<String> STRUCTURAL_KEYS = new HashSet<>(Arrays.asList(
             "headers", "payload", "responsetext", "status", "statustext", "errortext"));
@@ -55,6 +65,8 @@ final class GleapNetworkLogSanitizer {
     private final List<String> blacklist = new ArrayList<>();
     // Masks the values of ignored keys in JSON text that does not parse.
     private final List<Pattern> unparsedJsonPatterns = new ArrayList<>();
+    // Matches the key + colon prefix for object/array values in truncated JSON so they fail closed.
+    private final List<Pattern> unparsedJsonContainerPatterns = new ArrayList<>();
 
     GleapNetworkLogSanitizer(Collection<String> propsToIgnore, Collection<String> blacklist) {
         if (propsToIgnore != null) {
@@ -85,9 +97,13 @@ final class GleapNetworkLogSanitizer {
             maskedKeys.add(path[path.length - 1]);
         }
         for (String key : maskedKeys) {
+            String quotedKey = Pattern.quote(key);
             // The string value may miss its closing quote when the text was cut inside it.
             unparsedJsonPatterns.add(Pattern.compile(
-                    "\"(" + Pattern.quote(key) + ")\"(\\s*:\\s*)(\"(?:[^\"\\\\]|\\\\.)*\"?|-?\\d[0-9.eE+-]*|true|false|null)",
+                    "\"(" + quotedKey + ")\"(\\s*:\\s*)(\"(?:[^\"\\\\]|\\\\.)*\"?|-?\\d[0-9.eE+-]*|true|false|null)",
+                    Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE));
+            unparsedJsonContainerPatterns.add(Pattern.compile(
+                    "\"(" + quotedKey + ")\"(\\s*:\\s*)(?=[{\\[])",
                     Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE));
         }
 
@@ -107,13 +123,30 @@ final class GleapNetworkLogSanitizer {
     }
 
     /**
-     * The rules from the remote config (flowConfig) combined with the local setters.
+     * The rules from the remote config (flowConfig) combined with the local setters and configured
+     * custom API/WS hosts.
      */
     static GleapNetworkLogSanitizer fromConfig() {
         GleapConfig config = GleapConfig.getInstance();
         return new GleapNetworkLogSanitizer(
                 mergeStrings(config.getNetworkLogPropsToIgnore(), Gleap.propsToIgnore),
-                mergeStrings(config.getBlackList(), Gleap.blacklist));
+                configuredBlacklist(config));
+    }
+
+    // Remote + local blacklist, plus a custom API / WebSocket url: the SDK's own calls.
+    private static List<String> configuredBlacklist(GleapConfig config) {
+        List<String> entries = mergeStrings(config.getBlackList(), Gleap.blacklist);
+        addConfiguredUrl(entries, config.getApiUrl());
+        addConfiguredUrl(entries, config.getWsApiUrl());
+        return entries;
+    }
+
+    // The whole url (origin and path) up to its slash, so the app's other requests to the same host stay in the logs.
+    private static void addConfiguredUrl(List<String> entries, String rawUrl) {
+        String url = rawUrl == null ? "" : rawUrl.trim();
+        if (CONFIGURED_URL.matcher(url).find()) {
+            entries.add(url.replaceAll("/+$", "") + "/");
+        }
     }
 
     /**
@@ -145,8 +178,46 @@ final class GleapNetworkLogSanitizer {
      * Checks a url against the current blacklist only (recording time, cheap).
      */
     static boolean isBlacklistedByConfig(String url) {
-        GleapConfig config = GleapConfig.getInstance();
-        return new GleapNetworkLogSanitizer(null, mergeStrings(config.getBlackList(), Gleap.blacklist)).isBlacklisted(url);
+        return new GleapNetworkLogSanitizer(null, configuredBlacklist(GleapConfig.getInstance())).isBlacklisted(url);
+    }
+
+    /**
+     * Returns a copy of a manual request/response message with credential headers masked at record
+     * time, leaving the caller's object untouched.
+     */
+    static JSONObject maskCredentialHeadersCopy(JSONObject message) {
+        if (message == null) {
+            return null;
+        }
+        try {
+            JSONObject copy = (JSONObject) deepCopy(message);
+            for (String key : keysOf(copy)) {
+                if ("headers".equalsIgnoreCase(key)) {
+                    Object headers = copy.opt(key);
+                    JSONObject headersObj = null;
+                    if (headers instanceof JSONObject) {
+                        headersObj = (JSONObject) headers;
+                    } else if (headers instanceof String) {
+                        Object parsed = parseJson((String) headers);
+                        if (parsed instanceof JSONObject) {
+                            headersObj = (JSONObject) parsed;
+                        }
+                    }
+                    if (headersObj != null) {
+                        for (String headerName : keysOf(headersObj)) {
+                            if (isCredentialHeader(headerName)) {
+                                headersObj.put(headerName, REDACTED);
+                            }
+                        }
+                        copy.put(key, headersObj);
+                    }
+                }
+            }
+            return copy;
+        } catch (Exception ignore) {
+            // Never fail network logging if the caller passed unusual JSON content.
+            return null;
+        }
     }
 
     static boolean isCredentialHeader(String name) {
@@ -212,21 +283,66 @@ final class GleapNetworkLogSanitizer {
     }
 
     String sanitizeUrl(String url) {
-        if (url == null || props.isEmpty()) {
-            return url;
+        if (url == null) {
+            return null;
         }
-        int queryStart = url.indexOf('?');
+        String sanitized = maskUserInfo(url);
+        int fragmentStart = sanitized.indexOf('#');
+        String beforeFragment = fragmentStart < 0 ? sanitized : sanitized.substring(0, fragmentStart);
+        String fragment = fragmentStart < 0 ? "" : sanitizeFragment(sanitized.substring(fragmentStart));
+
+        int queryStart = beforeFragment.indexOf('?');
         if (queryStart < 0) {
-            return url;
+            return beforeFragment + fragment;
         }
-        int fragmentStart = url.indexOf('#', queryStart);
-        String query = fragmentStart < 0 ? url.substring(queryStart + 1) : url.substring(queryStart + 1, fragmentStart);
-        String fragment = fragmentStart < 0 ? "" : url.substring(fragmentStart);
-        String cleaned = removeParams(query);
+        String query = beforeFragment.substring(queryStart + 1);
+        String cleaned = sanitizeParams(query, true);
         if (cleaned == null) {
+            return beforeFragment + fragment;
+        }
+        return beforeFragment.substring(0, queryStart) + (cleaned.isEmpty() ? "" : "?" + cleaned) + fragment;
+    }
+
+    private static String maskUserInfo(String url) {
+        int schemeEnd = url.indexOf("://");
+        if (schemeEnd < 0) {
             return url;
         }
-        return url.substring(0, queryStart) + (cleaned.isEmpty() ? "" : "?" + cleaned) + fragment;
+        int authorityStart = schemeEnd + 3;
+        int authorityEnd = url.length();
+        for (int i = authorityStart; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c == '/' || c == '?' || c == '#') {
+                authorityEnd = i;
+                break;
+            }
+        }
+        int at = url.lastIndexOf('@', authorityEnd - 1);
+        if (at < authorityStart) {
+            return url;
+        }
+        return url.substring(0, authorityStart) + "***@" + url.substring(at + 1);
+    }
+
+    private String sanitizeFragment(String fragmentWithHash) {
+        if (fragmentWithHash.length() <= 1 || fragmentWithHash.indexOf('=') < 0) {
+            return fragmentWithHash;
+        }
+        String body = fragmentWithHash.substring(1);
+        int queryInFragment = body.indexOf('?');
+        if (queryInFragment >= 0) {
+            String prefix = body.substring(0, queryInFragment);
+            String cleaned = sanitizeParams(body.substring(queryInFragment + 1), true);
+            if (cleaned == null) {
+                return fragmentWithHash;
+            }
+            return "#" + prefix + (cleaned.isEmpty() ? "" : "?" + cleaned);
+        }
+        String cleaned = sanitizeParams(body, true);
+        if (cleaned == null) {
+            return fragmentWithHash;
+        }
+        return cleaned.isEmpty() ? "" : "#" + cleaned;
     }
 
     private void sanitizeSide(JSONObject entry, String side) throws Exception {
@@ -317,9 +433,10 @@ final class GleapNetworkLogSanitizer {
     }
 
     /**
-     * JSON text that does not parse, e.g. cut at the size limit: masks the string, number, boolean
-     * and null values of ignored keys (objects and arrays are left, their keys are matched on their
-     * own). A trailing truncation marker is kept. Returns the same string instance when nothing matched.
+     * JSON text that does not parse, e.g. cut at the size limit: masks the string, number, boolean,
+     * null, object and array values of ignored keys (failing closed if an ignored object/array is
+     * truncated before closing). A trailing truncation marker is kept. Returns the same string
+     * instance when nothing matched.
      */
     private String maskUnparsedJson(String body) {
         String head = body;
@@ -330,6 +447,13 @@ final class GleapNetworkLogSanitizer {
             tail = body.substring(markerStart);
         }
         boolean changed = false;
+        for (Pattern pattern : unparsedJsonContainerPatterns) {
+            String masked = maskContainerValues(head, pattern);
+            if (masked != head) {
+                head = masked;
+                changed = true;
+            }
+        }
         for (Pattern pattern : unparsedJsonPatterns) {
             Matcher matcher = pattern.matcher(head);
             if (matcher.find()) {
@@ -338,6 +462,62 @@ final class GleapNetworkLogSanitizer {
             }
         }
         return changed ? head + tail : body;
+    }
+
+    /**
+     * Replaces object/array values following {@code keyPattern} with {@value #REDACTED}. If the
+     * opening brace/bracket never closes before the end of {@code text}, redacts through the end
+     * (fail closed).
+     */
+    private static String maskContainerValues(String text, Pattern keyPattern) {
+        Matcher matcher = keyPattern.matcher(text);
+        if (!matcher.find()) {
+            return text;
+        }
+        StringBuilder out = new StringBuilder(text.length());
+        int pos = 0;
+        do {
+            int valueStart = matcher.end();
+            if (valueStart < pos || valueStart >= text.length()) {
+                continue;
+            }
+            out.append(text, pos, valueStart);
+            out.append('"').append(REDACTED).append('"');
+            pos = skipJsonContainer(text, valueStart);
+        } while (pos < text.length() && matcher.find(pos));
+        if (pos < text.length()) {
+            out.append(text, pos, text.length());
+        }
+        return out.toString();
+    }
+
+    private static int skipJsonContainer(String text, int start) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = start; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+            } else if (c == '"') {
+                inString = true;
+            } else if (c == '{' || c == '[') {
+                depth++;
+            } else if (c == '}' || c == ']') {
+                depth--;
+                if (depth == 0) {
+                    return i + 1;
+                }
+            }
+        }
+        // Truncated before closing: fail closed through the end of the captured head.
+        return text.length();
     }
 
     private boolean removeKeys(Object node) {
@@ -401,7 +581,18 @@ final class GleapNetworkLogSanitizer {
      * nothing was removed.
      */
     private String removeParams(String params) {
-        if (params == null || params.isEmpty() || props.isEmpty()) {
+        return sanitizeParams(params, false);
+    }
+
+    /**
+     * Removes params in {@link #props}, and when {@code redactDefaultSensitive} is true also masks
+     * values of {@link #SENSITIVE_URL_PARAMS}. Returns null when nothing changed.
+     */
+    private String sanitizeParams(String params, boolean redactDefaultSensitive) {
+        if (params == null || params.isEmpty()) {
+            return null;
+        }
+        if (!redactDefaultSensitive && props.isEmpty()) {
             return null;
         }
         String[] parts = params.split("&", -1);
@@ -410,16 +601,34 @@ final class GleapNetworkLogSanitizer {
         for (String part : parts) {
             int separator = part.indexOf('=');
             String name = separator >= 0 ? part.substring(0, separator) : part;
-            if (!name.isEmpty() && props.contains(decodeParamName(name).toLowerCase(Locale.ROOT))) {
+            String decodedLower = name.isEmpty() ? "" : decodeParamName(name).toLowerCase(Locale.ROOT);
+            if (!decodedLower.isEmpty() && props.contains(decodedLower)) {
                 changed = true;
                 continue;
+            }
+            String outputPart = part;
+            // An empty value stays empty: it tells that the parameter was sent without a secret.
+            if (redactDefaultSensitive && separator >= 0 && separator < part.length() - 1
+                    && isSensitiveUrlParam(decodedLower)) {
+                outputPart = name + "=" + REDACTED;
+                changed = true;
             }
             if (kept.length() > 0) {
                 kept.append('&');
             }
-            kept.append(part);
+            kept.append(outputPart);
         }
         return changed ? kept.toString() : null;
+    }
+
+    // user[password] counts as password.
+    private static boolean isSensitiveUrlParam(String decodedLowerName) {
+        String name = decodedLowerName;
+        int open = name.lastIndexOf('[');
+        if (open >= 0 && name.endsWith("]")) {
+            name = name.substring(open + 1, name.length() - 1);
+        }
+        return SENSITIVE_URL_PARAMS.contains(name);
     }
 
     private static String decodeParamName(String name) {

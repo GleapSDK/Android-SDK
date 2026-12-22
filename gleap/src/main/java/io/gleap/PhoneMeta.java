@@ -1,5 +1,7 @@
 package io.gleap;
 
+import static io.gleap.ActivityUtil.getCurrentActivity;
+
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -10,13 +12,16 @@ import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 import android.os.BatteryManager;
 import android.os.Build;
-import android.os.Environment;
+import android.os.Debug;
 import android.os.PowerManager;
-import android.os.StatFs;
+import android.os.Process;
 import android.util.DisplayMetrics;
 
 import androidx.annotation.NonNull;
@@ -28,25 +33,27 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.Date;
 import java.util.Locale;
+import java.util.TimeZone;
 
-import static io.gleap.ActivityUtil.getCurrentActivity;
 import gleap.io.gleap.BuildConfig;
 
-
 /**
- * Collected information, gathered from the phone
+ * Collected environment and device telemetry gathered from the phone (zero extra permissions).
  */
 class PhoneMeta {
+    private static final double BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0;
+    private static final long BYTES_PER_MB = 1024L * 1024L;
+
     private final Context context;
-    private static double startTime;
-    private static String deviceModel;
-    private static String deviceName;
-    private static String lastScreenName;
-    private static String bundleID;
-    private static String systemName;
-    private static String systemVersion;
-    private static String buildVersionNumber;
-    private static String releaseVersionNumber;
+    private static volatile double startTime;
+    private static volatile String deviceModel;
+    private static volatile String deviceName;
+    private static volatile String lastScreenName;
+    private static volatile String bundleID;
+    private static volatile String systemName;
+    private static volatile String systemVersion;
+    private static volatile String buildVersionNumber;
+    private static volatile String releaseVersionNumber;
     private static final String sdkVersion = BuildConfig.VERSION_NAME;
     private static volatile String[] envDataPropsToIgnore = new String[0];
     private static volatile boolean envDataDisabled = false;
@@ -70,10 +77,10 @@ class PhoneMeta {
     }
 
     /**
-     * get the meta information for the phone, without the env data props to ignore
+     * Gets the meta information for the phone, without the env data props to ignore.
      *
-     * @return the metainformation gathered from the phone
-     * @throws JSONException cant create JSON Object
+     * @return the meta information gathered from the phone
+     * @throws JSONException cannot create JSON Object
      */
     public JSONObject getJSONObj() throws JSONException {
         // Disabled env data is never gathered, rather than gathered and dropped.
@@ -100,76 +107,164 @@ class PhoneMeta {
         }
 
         JSONObject obj = new JSONObject();
+        putStaticDeviceFields(obj);
+        putBatteryAndPowerFields(obj);
+        putMemoryFields(obj);
+        putCpuFields(obj);
+        putNetworkFields(obj);
+        putDisplayAndContextFields(obj);
+        obj.put("totalDiskSpace", getTotalInternalMemorySize());
+        obj.put("totalFreeDiskSpace", getFreeStorage());
+        obj.put("buildMode", isDebuggableApp() ? "DEBUG" : "RELEASE");
+        obj.put("sdkType", resolveSdkType());
+        return obj;
+    }
+
+    private void putStaticDeviceFields(JSONObject obj) throws JSONException {
         obj.put("sessionDuration", calculateDuration());
         obj.put("releaseVersionNumber", releaseVersionNumber);
         obj.put("deviceModel", deviceModel);
         obj.put("deviceName", deviceName);
         obj.put("deviceIdentifier", deviceModel);
+        obj.put("manufacturer", Build.MANUFACTURER);
         obj.put("bundleID", bundleID);
         obj.put("systemName", systemName);
         obj.put("systemVersion", systemVersion);
+        obj.put("apiLevel", Build.VERSION.SDK_INT);
         obj.put("buildVersionNumber", buildVersionNumber);
         obj.put("lastScreenName", lastScreenName);
-        obj.put("networkStatus", getNetworkStatus());
         obj.put("preferredUserLocale", getLocale());
         obj.put("sdkVersion", sdkVersion);
-        obj.put("batterySaveMode", getBatterySaveMode());
-        obj.put("batteryLevel", getBatteryLevel());
-        obj.put("phoneChargingStatus", getBatteryState());
+    }
 
-        obj.put("appRAMUsage", getRamUsage());
-        obj.put("totalRAM", getRamTotal());
+    private void putBatteryAndPowerFields(JSONObject obj) throws JSONException {
+        PowerManager powerManager = null;
+        try {
+            powerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        } catch (Exception ignore) {
+            // System service may be unavailable in restricted contexts.
+        }
+        obj.put("batterySaveMode", powerManager != null && powerManager.isPowerSaveMode());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
+            try {
+                obj.put("thermalStatus", thermalStatusName(powerManager.getCurrentThermalStatus()));
+            } catch (Exception ignore) {
+                // Ignore OEM thermal service failures.
+            }
+        }
 
-        obj.put("totalDiskSpace", getTotalInternalMemorySize());
-        obj.put("totalFreeDiskSpace", getFreeStorage());
+        Intent batteryStatus = readBatteryIntent();
+        obj.put("batteryLevel", extractBatteryLevel(batteryStatus));
+        obj.put("phoneChargingStatus", extractBatteryState(batteryStatus));
+    }
 
+    private void putMemoryFields(JSONObject obj) throws JSONException {
+        Runtime runtime = Runtime.getRuntime();
+        long usedBytes = Math.max(0L, runtime.totalMemory() - runtime.freeMemory());
+        obj.put("appRAMUsage", (double) (usedBytes / BYTES_PER_MB));
+        obj.put("maxHeapMB", runtime.maxMemory() / BYTES_PER_MB);
+        obj.put("nativeHeapMB", Debug.getNativeHeapAllocatedSize() / BYTES_PER_MB);
 
+        ActivityManager.MemoryInfo memInfo = readMemoryInfo();
+        if (memInfo != null) {
+            obj.put("totalRAM", (double) (memInfo.totalMem / BYTES_PER_MB));
+            obj.put("availableRAM", memInfo.availMem / BYTES_PER_MB);
+            obj.put("lowMemory", memInfo.lowMemory);
+        } else {
+            obj.put("totalRAM", 0d);
+        }
+    }
+
+    private void putCpuFields(JSONObject obj) throws JSONException {
+        obj.put("cpuCores", Runtime.getRuntime().availableProcessors());
+        obj.put("appCpuTimeMs", Process.getElapsedCpuTime());
+        String abi = primaryCpuAbi();
+        if (abi != null && !abi.isEmpty()) {
+            obj.put("cpuAbi", abi);
+        }
+    }
+
+    private void putNetworkFields(JSONObject obj) throws JSONException {
+        String status = "";
+        Boolean metered = null;
+        Boolean validated = null;
+
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_NETWORK_STATE)
+                == PackageManager.PERMISSION_GRANTED) {
+            try {
+                ConnectivityManager cm =
+                        (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    status = readNetworkStatus(cm);
+                    metered = cm.isActiveNetworkMetered();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        @SuppressLint("MissingPermission") Network active = cm.getActiveNetwork();
+                        @SuppressLint("MissingPermission") NetworkCapabilities caps =
+                                active != null ? cm.getNetworkCapabilities(active) : null;
+                        validated = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    }
+                }
+            } catch (SecurityException ignore) {
+                // Host app may strip ACCESS_NETWORK_STATE or deny it on some OEM builds.
+            } catch (Exception ignore) {
+                // ConnectivityManager can throw RuntimeException on rare OEM IPC failures.
+            }
+        }
+
+        obj.put("networkStatus", status);
+        if (metered != null) {
+            obj.put("networkMetered", metered);
+        }
+        if (validated != null) {
+            obj.put("networkValidated", validated);
+        }
+    }
+
+    private void putDisplayAndContextFields(JSONObject obj) throws JSONException {
         try {
             DisplayMetrics dm = context.getResources().getDisplayMetrics();
             obj.put("screenWidth", dm.widthPixels);
             obj.put("screenHeight", dm.heightPixels);
             obj.put("devicePixelRatio", getDensityName(dm.density));
-        }catch (Exception ex){}
-
-        // The app's build, not the SDK's (the SDK's own BuildConfig is always a release build).
-        if (isDebuggableApp()) {
-            obj.put("buildMode", "DEBUG");
-        } else {
-            obj.put("buildMode", "RELEASE");
+        } catch (Exception ignore) {
+            // Resources may be unavailable in non-UI contexts.
         }
-
-        String applicationType = "Android";
-        if (GleapBug.getInstance().getApplicationType() == APPLICATIONTYPE.FLUTTER) {
-            applicationType = "Flutter/Android";
-        }
-
-        if (GleapBug.getInstance().getApplicationType() == APPLICATIONTYPE.REACTNATIVE) {
-            applicationType = "ReactNative/Android";
-        }
-
-        if(GleapBug.getInstance().getApplicationType() == APPLICATIONTYPE.CORDOVA) {
-            applicationType = "Cordova/Android";
-        }
-
-        if(GleapBug.getInstance().getApplicationType() == APPLICATIONTYPE.CAPACITOR) {
-            applicationType = "Capacitor/Android";
-        }
-
-        obj.put("sdkType", applicationType);
-        return obj;
+        obj.put("timezone", TimeZone.getDefault().getID());
+        obj.put("orientation", getOrientation());
     }
 
+    private static String resolveSdkType() {
+        APPLICATIONTYPE type = GleapBug.getInstance().getApplicationType();
+        if (type == APPLICATIONTYPE.FLUTTER) {
+            return "Flutter/Android";
+        }
+        if (type == APPLICATIONTYPE.REACTNATIVE) {
+            return "ReactNative/Android";
+        }
+        if (type == APPLICATIONTYPE.CORDOVA) {
+            return "Cordova/Android";
+        }
+        if (type == APPLICATIONTYPE.CAPACITOR) {
+            return "Capacitor/Android";
+        }
+        return "Android";
+    }
+
+    @SuppressWarnings("deprecation")
     private void getPhoneMeta() {
         PackageManager packageManager = context.getPackageManager();
         if (packageManager != null) {
             try {
                 PackageInfo packageInfo = packageManager.getPackageInfo(context.getPackageName(), 0);
-                buildVersionNumber = Integer.toString(packageInfo.versionCode);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    buildVersionNumber = Long.toString(packageInfo.getLongVersionCode());
+                } else {
+                    buildVersionNumber = Integer.toString(packageInfo.versionCode);
+                }
                 releaseVersionNumber = packageInfo.versionName;
                 bundleID = packageInfo.packageName;
             } catch (PackageManager.NameNotFoundException e) {
                 bundleID = context.getPackageName();
-
             }
         }
 
@@ -180,20 +275,18 @@ class PhoneMeta {
     }
 
     public static String calculateDuration() {
-        double timeDif = (new Date().getTime() - startTime) / 1000;
-        return Double.toString(timeDif);
+        return Double.toString(calculateDurationInDouble());
     }
 
     public static double calculateDurationInDouble() {
-        double timeDif = (new Date().getTime() - startTime) / 1000;
-        return timeDif;
+        double started = startTime;
+        if (started <= 0) {
+            return 0.0;
+        }
+        double timeDif = (new Date().getTime() - started) / 1000.0;
+        return timeDif < 0 ? 0.0 : timeDif;
     }
 
-    /**
-     * The phone network state is only gathered, if the ACCESS_NETWORK_STATE is requested in the AndroidManifest.xml
-     *
-     * @return status of the network
-     */
     private boolean isDebuggableApp() {
         try {
             return (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
@@ -202,108 +295,197 @@ class PhoneMeta {
         }
     }
 
-    private String getNetworkStatus() {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_NETWORK_STATE)
-                == PackageManager.PERMISSION_GRANTED) {
-            ConnectivityManager cm =
-                    (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) {
-                return "";
+    @SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
+    private String readNetworkStatus(ConnectivityManager cm) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Network active = cm.getActiveNetwork();
+            if (active == null) {
+                return "OFFLINE";
             }
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            return networkTypeFromCapabilities(caps);
+        }
+        NetworkInfo activeNetwork = cm.getActiveNetworkInfo();
+        return activeNetwork != null ? networkTypeFromLegacyType(activeNetwork.getType()) : "OFFLINE";
+    }
 
-            //Only called when the permission is granted
-            @SuppressLint("MissingPermission") NetworkInfo activeNetwork = cm.getActiveNetworkInfo();
-            // No active network (offline, airplane mode): the data is still collected.
-            return activeNetwork != null ? activeNetwork.getTypeName() : "";
-
-        } else {
-            return "";
+    // Before Android 6; the names match networkTypeFromCapabilities.
+    @SuppressWarnings("deprecation")
+    static String networkTypeFromLegacyType(int type) {
+        switch (type) {
+            case ConnectivityManager.TYPE_VPN:
+                return "VPN";
+            case ConnectivityManager.TYPE_WIFI:
+                return "WIFI";
+            case ConnectivityManager.TYPE_MOBILE:
+                return "CELLULAR";
+            case ConnectivityManager.TYPE_ETHERNET:
+                return "ETHERNET";
+            default:
+                return "OTHER";
         }
     }
 
-    private float getBatteryLevel() {
-        IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-        Intent batteryStatus = context.registerReceiver(null, ifilter);
+    private static String networkTypeFromCapabilities(NetworkCapabilities caps) {
+        if (caps == null) {
+            return "OFFLINE";
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                return "VPN";
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                return "WIFI";
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                return "CELLULAR";
+            }
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                return "ETHERNET";
+            }
+        }
+        return "OTHER";
+    }
+
+    private Intent readBatteryIntent() {
+        try {
+            IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            return context.registerReceiver(null, ifilter);
+        } catch (Exception ignore) {
+            return null;
+        }
+    }
+
+    static float computeBatteryLevel(int level, int scale) {
+        if (level < 0 || scale <= 0) {
+            return -1f;
+        }
+        return (level * 100f) / (float) scale;
+    }
+
+    private static float extractBatteryLevel(Intent batteryStatus) {
+        if (batteryStatus == null) {
+            return -1f;
+        }
         int level = batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
         int scale = batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
-
-        return level * 100 / (float) scale;
+        return computeBatteryLevel(level, scale);
     }
 
-    private boolean getBatterySaveMode() {
-        PowerManager powerManager = (PowerManager) context.getSystemService(context.POWER_SERVICE);
-        return powerManager.isPowerSaveMode();
-    }
-
-    private double getRamUsage() {
-        Runtime runtime = Runtime.getRuntime();
-        long runtimeTotal = runtime.totalMemory();
-        long runtimeFree = runtime.freeMemory();
-        long runtimeUsed = runtimeTotal - runtimeFree;
-        try {
-            // Locale.ROOT: in e.g. Arabic or Persian the digits are not ASCII and parsing failed.
-            double result = Double.parseDouble(String.format(Locale.ROOT, "%02d", runtimeUsed / (1024 * 1024)));
-            return result;
-        } catch (Exception ex) {
-
-        }
-
-        return 0;
-    }
-
-    private double getRamTotal() {
-        ActivityManager actManager = (ActivityManager) context.getSystemService(context.ACTIVITY_SERVICE);
-
-        // Declaring MemoryInfo object
-        ActivityManager.MemoryInfo memInfo = new ActivityManager.MemoryInfo();
-
-        // Fetching the data from the ActivityManager
-        actManager.getMemoryInfo(memInfo);
-        try {
-            double result = Double.parseDouble(String.format(Locale.ROOT, "%02d", memInfo.totalMem / (1024 * 1024)));
-            return result;
-        } catch (Exception ex) {
-
-        }
-        return 0;
-    }
-
-    private String getBatteryState() {
-        String result = "Unplugged";
-        IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-        Intent batteryStatus = context.registerReceiver(null, ifilter);
-        int status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-
+    static String formatBatteryState(int status, int chargePlug) {
         if (status == BatteryManager.BATTERY_STATUS_CHARGING) {
-            result = "Charging";
-            int chargePlug = batteryStatus.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
-            boolean usbCharge = chargePlug == BatteryManager.BATTERY_PLUGGED_USB;
-            boolean acCharge = chargePlug == BatteryManager.BATTERY_PLUGGED_AC;
-
-            if (usbCharge) {
-                result += " (USB)";
+            if (chargePlug == BatteryManager.BATTERY_PLUGGED_USB) {
+                return "Charging (USB)";
             }
-
-            if (acCharge) {
-                result += " (AC)";
+            if (chargePlug == BatteryManager.BATTERY_PLUGGED_AC) {
+                return "Charging (AC)";
             }
-        } else if (status == BatteryManager.BATTERY_STATUS_FULL) {
-            result = "Full";
+            if (chargePlug == BatteryManager.BATTERY_PLUGGED_WIRELESS) {
+                return "Charging (Wireless)";
+            }
+            return "Charging";
         }
-        return result;
+        if (status == BatteryManager.BATTERY_STATUS_FULL) {
+            return "Full";
+        }
+        return "Unplugged";
     }
 
+    private static String extractBatteryState(Intent batteryStatus) {
+        if (batteryStatus == null) {
+            return "Unknown";
+        }
+        int status = batteryStatus.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        int chargePlug = batteryStatus.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
+        return formatBatteryState(status, chargePlug);
+    }
+
+    static String thermalStatusName(int status) {
+        switch (status) {
+            case PowerManager.THERMAL_STATUS_NONE:
+                return "NONE";
+            case PowerManager.THERMAL_STATUS_LIGHT:
+                return "LIGHT";
+            case PowerManager.THERMAL_STATUS_MODERATE:
+                return "MODERATE";
+            case PowerManager.THERMAL_STATUS_SEVERE:
+                return "SEVERE";
+            case PowerManager.THERMAL_STATUS_CRITICAL:
+                return "CRITICAL";
+            case PowerManager.THERMAL_STATUS_EMERGENCY:
+                return "EMERGENCY";
+            case PowerManager.THERMAL_STATUS_SHUTDOWN:
+                return "SHUTDOWN";
+            default:
+                return "UNKNOWN";
+        }
+    }
+
+    private ActivityManager.MemoryInfo readMemoryInfo() {
+        try {
+            ActivityManager actManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (actManager == null) {
+                return null;
+            }
+            ActivityManager.MemoryInfo memInfo = new ActivityManager.MemoryInfo();
+            actManager.getMemoryInfo(memInfo);
+            return memInfo;
+        } catch (Exception ignore) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static String primaryCpuAbi() {
+        String[] abis = Build.SUPPORTED_ABIS;
+        if (abis != null && abis.length > 0) {
+            return abis[0];
+        }
+        return Build.CPU_ABI;
+    }
+
+    private String getOrientation() {
+        try {
+            Configuration config = context.getResources().getConfiguration();
+            if (config != null) {
+                if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    return "landscape";
+                }
+                if (config.orientation == Configuration.ORIENTATION_PORTRAIT) {
+                    return "portrait";
+                }
+            }
+        } catch (Exception ignore) {
+            // Fall back to unknown if configuration cannot be read.
+        }
+        return "unknown";
+    }
+
+    // Telemetry only (reports free disk space, does not allocate files).
+    @SuppressLint("UsableSpace")
     public double getFreeStorage() {
-        StatFs stat = new StatFs(Environment.getExternalStorageDirectory().getPath());
-        long bytesAvailable;
-        bytesAvailable = stat.getBlockSizeLong() * stat.getAvailableBlocksLong();
-        long megAvailable = bytesAvailable / (1024 * 1024 * 1024);
-        return megAvailable;
+        try {
+            File filesDir = context.getFilesDir();
+            if (filesDir == null) {
+                return 0.0;
+            }
+            return filesDir.getUsableSpace() / BYTES_PER_GB;
+        } catch (Exception ignore) {
+            return 0.0;
+        }
     }
 
     public double getTotalInternalMemorySize() {
-        double totalSize = new File(context.getFilesDir().getAbsoluteFile().toString()).getTotalSpace() / 1024.0 / 1024.0 / 1024.0;
-        return totalSize;
+        try {
+            File filesDir = context.getFilesDir();
+            if (filesDir == null) {
+                return 0.0;
+            }
+            return filesDir.getTotalSpace() / BYTES_PER_GB;
+        } catch (Exception ignore) {
+            return 0.0;
+        }
     }
 
     public String getLocale() {
@@ -313,7 +495,6 @@ class PhoneMeta {
     public void setLastScreen(String lastScreenName) {
         PhoneMeta.lastScreenName = lastScreenName;
     }
-
 
     private static String getDensityName(float density) {
         if (density >= 4.0) {
@@ -333,5 +514,4 @@ class PhoneMeta {
         }
         return "ldpi";
     }
-
 }

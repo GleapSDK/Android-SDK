@@ -106,4 +106,24 @@ public class GleapPreferencesHelperTest {
         assertTrue(prefs.values.isEmpty());
         assertNull(store.getString("session_id", null));
     }
+    @Test
+    public void encryptionFailureKeepsValueInMemoryWithoutWritingPlaintextToDisk() {
+        FakeSharedPreferences prefs = new FakeSharedPreferences();
+        // A null SecretKey makes ValueCipher.encrypt throw InvalidKeyException.
+        GleapPreferencesHelper.ValueCipher failingCipher = new GleapPreferencesHelper.ValueCipher(null, null);
+        GleapPreferencesHelper store = new GleapPreferencesHelper(prefs, failingCipher);
+
+        store.putString("session_hash", "super-secret-hash");
+
+        assertFalse("Plaintext must never be written to disk on encryption failure", prefs.contains("session_hash"));
+        assertEquals("super-secret-hash", store.getString("session_hash", "fallback"));
+
+        store.remove("session_hash");
+        assertEquals("fallback", store.getString("session_hash", "fallback"));
+
+        store.putString("session_id", "id-1");
+        assertEquals("id-1", store.getString("session_id", null));
+        store.clear();
+        assertNull(store.getString("session_id", null));
+    }
 }

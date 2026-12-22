@@ -2,7 +2,6 @@ package io.gleap;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Rect;
@@ -11,12 +10,12 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.view.Choreographer;
 import android.view.PixelCopy;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -40,8 +39,7 @@ class ScreenshotUtil {
      * capture requests; a screenshot whose masks cannot be worked out is not delivered (null).
      */
     public static void takeScreenshot(GetImageCallback getImageCallback) {
-        GleapSessionController sessionController = GleapSessionController.getInstance();
-        if (sessionController == null || !sessionController.isSessionLoaded()) {
+        if (!isSessionLoaded()) {
             GleapDetectorUtil.resumeAllDetectors();
             return;
         }
@@ -63,6 +61,40 @@ class ScreenshotUtil {
         } catch (Exception | OutOfMemoryError ex) {
             callback.getImage(null);
         }
+    }
+
+    /**
+     * As {@link #takeScreenshot}, for the widget that opens right after: the chat button goes away
+     * then anyway, so it does already before the screenshot. Main thread.
+     */
+    static void takeScreenshotWithoutButton(final GetImageCallback getImageCallback) {
+        if (!isSessionLoaded()) {
+            takeScreenshot(getImageCallback);
+            return;
+        }
+        GleapOverlayManager.getInstance().setInvisible();
+        // The window is copied as it was drawn last: wait for the frame without the button. The frame
+        // callback runs before that frame is drawn, a task posted from it runs after.
+        Choreographer.getInstance().postFrameCallback(new Choreographer.FrameCallback() {
+            @Override
+            public void doFrame(long frameTimeNanos) {
+                GleapMainThread.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isSessionLoaded()) {
+                            // Logged out meanwhile: no widget opens, the button comes back.
+                            GleapOverlayManager.getInstance().setVisible();
+                        }
+                        takeScreenshot(getImageCallback);
+                    }
+                });
+            }
+        });
+    }
+
+    private static boolean isSessionLoaded() {
+        GleapSessionController sessionController = GleapSessionController.getInstance();
+        return sessionController != null && sessionController.isSessionLoaded();
     }
 
     private static GetImageCallback once(final GetImageCallback getImageCallback) {
@@ -158,22 +190,24 @@ class ScreenshotUtil {
     }
 
     private static Bitmap getResizedBitmap(Bitmap bm) {
+        if (bm == null || bm.isRecycled()) {
+            return null;
+        }
         try {
             int width = bm.getWidth();
             int height = bm.getHeight();
+            if (width <= 0 || height <= 0) {
+                return null;
+            }
             Matrix matrix = new Matrix();
             if (isPortrait(bm)) {
                 matrix.postScale(0.7f, 0.7f);
             } else {
                 matrix.postScale(0.5f, 0.5f);
             }
-            Bitmap bitmap = Bitmap.createBitmap(
-                    bm, 0, 0, width, height, matrix, false);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            bitmap.compress(Bitmap.CompressFormat.PNG, 80, out);
-            Bitmap decoded = BitmapFactory.decodeStream(new ByteArrayInputStream(out.toByteArray()));
-            return decoded;
+            return Bitmap.createBitmap(bm, 0, 0, width, height, matrix, true);
         } catch (OutOfMemoryError | Exception error) {
+            // Return null if the device cannot allocate the scaled screenshot.
         }
         return null;
     }
@@ -273,11 +307,13 @@ class ScreenshotUtil {
     }
 
     public static String bitmapToBase64(Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) {
+            return null;
+        }
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         bitmap.compress(Bitmap.CompressFormat.JPEG, 100, baos);
         byte[] b = baos.toByteArray();
-        String imageEncoded = Base64.encodeToString(b, Base64.NO_WRAP);
-        return imageEncoded;
+        return Base64.encodeToString(b, Base64.NO_WRAP);
     }
 
     @RequiresApi(api = Build.VERSION_CODES.O)

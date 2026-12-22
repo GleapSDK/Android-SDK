@@ -15,6 +15,7 @@ android {
         buildConfigField "String", "VERSION_NAME", "\"${VERSION_NAME}\""
         // On-device end-to-end tests (src/androidTest) against a fake Gleap server on the device.
         testInstrumentationRunner "io.gleap.E2ETestRunner"
+        consumerProguardFiles 'proguard-rules.pro'
     }
 
     buildTypes {

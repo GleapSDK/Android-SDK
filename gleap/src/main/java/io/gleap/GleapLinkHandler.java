@@ -12,16 +12,19 @@ final class GleapLinkHandler {
     private GleapLinkHandler() {
     }
 
+    static boolean isSmartLink(String url) {
+        return "gleap".equals(GleapExternalLinks.scheme(url));
+    }
+
     static void handleLink(final String url) {
-        if (url == null || url.length() == 0) {
+        if (url == null || url.isEmpty()) {
             return;
         }
-
         GleapMainThread.postDelayed(new Runnable() {
             @Override
             public void run() {
                 // Smartlink, handle internally.
-                if (url.contains("gleap:")) {
+                if (isSmartLink(url)) {
                     if (GleapDetectorUtil.isWidgetOpen()) {
                         // Try again later.
                         Gleap.getInstance().handleLink(url);
@@ -38,8 +41,9 @@ final class GleapLinkHandler {
                 }
 
                 // If URL doesn't start with http or https, mailto or tel, close the widget.
-                if (!url.startsWith("http") && !url.startsWith("https") && !url.startsWith("mailto")
-                        && !url.startsWith("tel")) {
+                String scheme = GleapExternalLinks.scheme(url);
+                if (!"http".equals(scheme) && !"https".equals(scheme)
+                        && !"mailto".equals(scheme) && !"tel".equals(scheme)) {
                     Gleap.getInstance().close();
                 }
 
@@ -53,38 +57,46 @@ final class GleapLinkHandler {
      * Opens the widget screen of a smart link, e.g. {@code gleap://article/<id>}.
      */
     static void handleGleapLink(String href) {
+        if (href == null || !isSmartLink(href)) {
+            return;
+        }
         try {
             Gleap gleap = Gleap.getInstance();
             String[] urlParts = href.split("/");
+            if (urlParts.length < 3) {
+                GleapLog.w("Invalid smart link format");
+                return;
+            }
             String type = urlParts[2];
+            String targetId = urlParts.length > 3 ? urlParts[3] : "";
 
             switch (type) {
                 case "article":
-                    gleap.openHelpCenterArticle(urlParts[3], true);
+                    gleap.openHelpCenterArticle(targetId, true);
                     break;
                 case "collection":
-                    gleap.openHelpCenterCollection(urlParts[3], true);
+                    gleap.openHelpCenterCollection(targetId, true);
                     break;
                 case "survey":
-                    gleap.showSurvey(urlParts[3]);
+                    gleap.showSurvey(targetId);
                     break;
                 case "bot":
-                    gleap.startBot(urlParts[3], true);
+                    gleap.startBot(targetId, true);
                     break;
                 case "news":
-                    gleap.openNewsArticle(urlParts[3], true);
+                    gleap.openNewsArticle(targetId, true);
                     break;
                 case "flow":
-                    gleap.startFeedbackFlow(urlParts[3], true);
+                    gleap.startFeedbackFlow(targetId, true);
                     break;
                 case "checklist":
-                    gleap.startChecklist(urlParts[3], true);
+                    gleap.startChecklist(targetId, true);
                     break;
                 case "tour":
                     GleapLog.w("Product tours are not supported on mobile.");
                     break;
                 default:
-                    GleapLog.w("Invalid type provided in href: " + href);
+                    GleapLog.w("Invalid smart link type provided");
                     break;
             }
         } catch (Exception e) {
@@ -95,6 +107,9 @@ final class GleapLinkHandler {
     private static void openUrlExternally(String url) {
         try {
             Activity local = ActivityUtil.getCurrentActivity();
+            if (local == null) {
+                return;
+            }
             Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             local.startActivity(browserIntent);
         } catch (Exception e) {

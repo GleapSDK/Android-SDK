@@ -4,11 +4,11 @@
 
 Add AI-native customer support, live chat, in-app bug reporting, a help center and surveys to your Android apps with [Gleap](https://www.gleap.ai). Gleap is an Intercom alternative for software teams that connects customer conversations and feedback with product development.
 
-[SDK documentation](https://docs.gleap.ai/documentation/android/README) · [Website](https://www.gleap.ai) · [Plans and pricing](https://www.gleap.ai/pricing)
+[SDK documentation](https://docs.gleap.ai/en/articles/466-android-sdk-setup) · [Website](https://www.gleap.ai) · [Plans and pricing](https://www.gleap.ai/pricing)
 
 ## Docs & Examples
 
-Checkout our [documentation](https://docs.gleap.ai/documentation/android/README) for full reference.
+Checkout our [documentation](https://docs.gleap.ai/en/articles/466-android-sdk-setup) for full reference.
 
 ## Installation with Maven
 
@@ -28,7 +28,7 @@ dependencies {
 dependencies {
 ...
 
-implementation group: 'io.gleap', name: 'gleap-android-sdk', version: '19.0.0'
+implementation group: 'io.gleap', name: 'gleap-android-sdk', version: '19.12.0'
 }
 ```
 
@@ -44,7 +44,7 @@ Open your MainApplication
 
 Import the Gleap SDK by adding the following import below your other imports.
 
-```
+```java
 import io.gleap.Gleap;
 ```
 
@@ -52,11 +52,19 @@ import io.gleap.Gleap;
 
 The last step is to initialize the Gleap SDK by adding the following Code to the ```onCreate``` method:
 
-```
-Gleap.initialize("YOUR_API_KEY", this);
+```java
+Gleap.initialize("YOUR_PROJECT_ID", this);
 ```
 
-(Your API key can be found in the project settings within Gleap)
+In Kotlin:
+
+```kotlin
+import io.gleap.Gleap
+
+Gleap.initialize("YOUR_PROJECT_ID", this)
+```
+
+Your Project ID is in the [Gleap dashboard](https://app.gleap.ai) under **Settings → Project → General**. It used to be called "SDK key" or "API key": the value is the same, so existing keys keep working.
 
 ## Data regions
 
@@ -64,7 +72,7 @@ Gleap projects are hosted in the EU by default. If your project lives in the US 
 
 ```
 Gleap.getInstance().setRegion("us");
-Gleap.initialize("YOUR_API_KEY", this);
+Gleap.initialize("YOUR_PROJECT_ID", this);
 ```
 
 `setRegion` accepts `"eu"` (default) or `"us"` (case-insensitive) and sets all regional hosts at once. Unknown values are ignored with a warning.
@@ -115,14 +123,36 @@ Gleap.getInstance().setBannerHeightChangedCallback(height -> {
 
 Without it nothing changes: banners overlay the app as before.
 
+## Customer identity (JWT)
+
+Sign users in with an identity token. Your backend signs a short HS256 JWT with an identity key from **Settings → Security → Customer identity → Identity keys** (put the key id in the `kid` header; the secret never leaves your server). The `userId` claim is required. Optional claims: `email`, `name`, `company` (`{ id, name }`), `plan`, and provider ids such as `stripeCustomerId`. Set `exp` to at most one hour. Everything in the token lands on the contact as signed data the app cannot change.
+
+Pass the token to `setUserJwt` after login and on every app start of a logged-in user; no separate identify call is needed. `setUserJwt` keeps the token in memory only. `setUserJwtProvider` (optional) fetches a fresh token when it expires, and also signs the session again after an app restart: when the server reports Signed mode without a valid grant and no token was passed to `setUserJwt`, the provider is asked once per app start and its token is sent like one passed to `setUserJwt` (a null token sends nothing). The provider can be set before or after `Gleap.initialize`. Call `clearIdentity` on logout. `setAuthTokens` hands Kai your own API tokens for this user. See [Android user identity](https://docs.gleap.ai/en/articles/467-android-sdk-user-identity) and [Customer identity](https://docs.gleap.ai/en/articles/709-customer-identity).
+
+```java
+// After login and on every app start of a logged-in user (token from your backend)
+Gleap.getInstance().setUserJwt(token);
+
+// Optional: called when the token has expired or is about to, and once per app start to restore
+// a signed session when no token was passed; pass null when it failed
+Gleap.getInstance().setUserJwtProvider(callback ->
+    myBackend.fetchGleapToken(token -> callback.onToken(token))
+);
+
+// Optional: tokens API tools may use to call your backend as this user (a null value removes one)
+Map<String, String> tokens = new HashMap<>();
+tokens.put("backend", accessToken);
+Gleap.getInstance().setAuthTokens(tokens);
+
+// On logout
+Gleap.getInstance().clearIdentity();
+```
+
+`identifyContact(userId, properties)` without a token creates an unsigned contact. Older integrations that pass a user hash to identify keep working; see [Upgrade to identity tokens](https://docs.gleap.ai/en/articles/16752008-upgrade-to-identity-tokens).
+
 ## Authenticated conversation files
 
-When "Authenticated conversation files" is enabled for your project, conversation files can only be opened by the identified user. Identify the user with their user hash (identity verification) as usual:
-
-```
-GleapSessionProperties props = new GleapSessionProperties("user-id", "Name", "email@example.com", "USER_HASH");
-Gleap.getInstance().identifyUser("user-id", props);
-```
+When "Authenticated conversation files" is enabled for your project, conversation files can only be opened by a user with a signed identity. Identify the user with `Gleap.getInstance().setUserJwt(token)` on every app start.
 
 The SDK then receives a short-lived file session (15 minutes), which it keeps in memory only (never on disk), passes to the widget and refreshes before it expires. `clearIdentity` revokes it.
 
@@ -141,7 +171,7 @@ if (link != null) {
 
 Releases are published to Maven Central (`io.gleap:gleap-android-sdk`) by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 
-1. Bump `VERSION_NAME` (and `VERSION_CODE`) in `gradle.properties` and add a `## X.Y.Z` section to `CHANGELOG.md`; merge to `master`.
+1. Bump `VERSION_NAME` (and `VERSION_CODE`) in `gradle.properties` and the version in the install snippet of this README, and add a `## X.Y.Z` section to `CHANGELOG.md`; merge to `master`. All Gleap SDKs share one version number.
 2. Tag the merged commit with the plain version (no `v`) and push the tag:
    ```
    git tag X.Y.Z && git push origin X.Y.Z

@@ -37,6 +37,10 @@ final class GleapWidgetBridge {
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (!activity.isTrustedWidgetPage()) {
+                    GleapLog.w("Ignored widget bridge message from an untrusted page");
+                    return;
+                }
                 try {
                     JSONObject gleapCallback = new JSONObject(object);
                     String command = gleapCallback.getString("name");
@@ -55,6 +59,9 @@ final class GleapWidgetBridge {
                             GleapMainThread.postDelayed(new Runnable() {
                                 @Override
                                 public void run() {
+                                    if (!activity.isTrustedWidgetPage()) {
+                                        return;
+                                    }
                                     JSONObject data = new JSONObject();
                                     try {
                                         data.put("isWidgetOpen", true);
@@ -89,9 +96,13 @@ final class GleapWidgetBridge {
                                         activity.runOnUiThread(new Runnable() {
                                             @Override
                                             public void run() {
+                                                if (!activity.isTrustedWidgetPage()) {
+                                                    return;
+                                                }
                                                 try {
                                                     activity.sendMessage(GleapWidgetMessages.message("frontend-tool-result", (JSONObject) resultData));
                                                 } catch (Error | Exception ignore) {
+                                                    // Ignore JSON or WebView delivery failures after tool execution.
                                                 }
                                             }
                                         });
@@ -106,6 +117,9 @@ final class GleapWidgetBridge {
                         case "close-widget":
                             activity.closeMainGleapActivity();
                             break;
+                        case "adopt-session":
+                            adoptSession(gleapCallback.optJSONObject("data"));
+                            break;
                         case "screenshot-updated":
                             updateScreenshot(gleapCallback);
                             break;
@@ -114,6 +128,9 @@ final class GleapWidgetBridge {
                             break;
                         case "open-url":
                             openExternalURL(activity, gleapCallback);
+                            break;
+                        case "open-protected-file":
+                            openProtectedFile(activity, gleapCallback.optJSONObject("data"));
                             break;
                         case "notify-event":
                             notifyEvent(gleapCallback);
@@ -162,24 +179,36 @@ final class GleapWidgetBridge {
 
     private void collectTicketData() {
         try {
-            final JSONObject data = GleapWidgetMessages.ticketData();
+            final JSONObject data = GleapWidgetMessages.ticketDataWithoutMeta();
             final boolean withConsoleLogs = GleapConfig.getInstance().isEnableConsoleLogs();
             final GleapBug gleapBug = GleapBug.getInstance();
+            final PhoneMeta phoneMeta = gleapBug.getPhoneMeta();
 
-            // Reading logcat and preparing the network logs takes a moment: not on the main thread.
+            // Collecting device telemetry, logcat and network logs uses Binder IPCs and I/O:
+            // keep all of it off the main thread.
             new Thread(new Runnable() {
                 @Override
                 public void run() {
+                    JSONObject metaData = null;
                     JSONArray networkLogs = new JSONArray();
                     JSONArray consoleLog = null;
+                    try {
+                        if (phoneMeta != null) {
+                            metaData = phoneMeta.getJSONObj();
+                        }
+                    } catch (Error | Exception ignore) {
+                        // Never block ticket data delivery if device telemetry fails.
+                    }
                     try {
                         networkLogs = gleapBug.getNetworklogs();
                         if (withConsoleLogs) {
                             consoleLog = gleapBug.getLogs();
                         }
                     } catch (Error | Exception ignore) {
+                        // Never block ticket data delivery if log collection fails.
                     }
 
+                    final JSONObject finalMetaData = metaData;
                     final JSONArray finalNetworkLogs = networkLogs;
                     final JSONArray finalConsoleLog = consoleLog;
                     final GleapMainActivity activity = activityRef.get();
@@ -189,19 +218,27 @@ final class GleapWidgetBridge {
                     activity.runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            if (!activity.isTrustedWidgetPage()) {
+                                return;
+                            }
                             try {
+                                if (finalMetaData != null) {
+                                    data.put("metaData", finalMetaData);
+                                }
                                 data.put("networkLogs", finalNetworkLogs);
                                 if (finalConsoleLog != null) {
                                     data.put("consoleLog", finalConsoleLog);
                                 }
                                 activity.sendMessage(GleapWidgetMessages.message("collect-ticket-data", data));
                             } catch (Error | Exception ignore) {
+                                // Ignore WebView delivery failures if activity is closing.
                             }
                         }
                     });
                 }
             }, "gleap-collect-ticket-data").start();
         } catch (Error | Exception ignore) {
+            // Ignore malformed ticket data snapshot.
         }
     }
 
@@ -229,6 +266,10 @@ final class GleapWidgetBridge {
                     GleapLog.w("Blocked a link with a disallowed scheme");
                     return;
                 }
+                // A protected conversation file needs the file session: a browser only gets a 403.
+                if (activity.protectedFiles().open(url, null)) {
+                    return;
+                }
                 if (Gleap.internalCloseWidgetOnExternalLinkOpen) {
                     GleapMainActivity.setUrlToOpenAfterClose(url);
                     activity.closeMainGleapActivity();
@@ -238,6 +279,18 @@ final class GleapWidgetBridge {
             }
         } catch (Exception e) {
         }
+    }
+
+    /**
+     * open-protected-file: the widget asks the app to download a protected conversation file
+     * with the file session and open it ({@code {url, name}}).
+     */
+    private static void openProtectedFile(GleapMainActivity activity, JSONObject data) {
+        if (data == null) {
+            return;
+        }
+        String name = data.optString("name", "");
+        activity.protectedFiles().open(data.optString("url", ""), name.isEmpty() ? null : name);
     }
 
     private static void notifyEvent(JSONObject object) {
@@ -339,12 +392,13 @@ final class GleapWidgetBridge {
             try {
                 String base64String = object.getString("data");
                 if (base64String != null) {
-                    String base64Image = base64String.split(",")[1];
+                    int comma = base64String.indexOf(',');
+                    String base64Image = comma >= 0 ? base64String.substring(comma + 1) : base64String;
                     byte[] decodedString = Base64.decode(base64Image, Base64.DEFAULT);
                     Bitmap decodedByte = BitmapFactory.decodeByteArray(decodedString, 0, decodedString.length);
                     GleapBug.getInstance().setScreenshot(decodedByte);
                 }
-            } catch (Exception e) {
+            } catch (Exception | OutOfMemoryError e) {
                 GleapLog.w("Could not read the edited screenshot", e);
             }
         }
@@ -413,25 +467,72 @@ final class GleapWidgetBridge {
         }
     }
 
+    /**
+     * adopt-session: the widget verified the guest as another contact and hands that contact's
+     * session over; the open widget gets it as the next session-update.
+     */
+    private static void adoptSession(JSONObject data) {
+        if (data == null) {
+            return;
+        }
+        String gleapId = data.optString("gleapId", "");
+        String gleapHash = data.optString("gleapHash", "");
+        if (gleapId.isEmpty() || gleapHash.isEmpty()) {
+            return;
+        }
+        // In line with the other session requests, so two answers never store in the wrong order.
+        new GleapAdoptSessionService(gleapId, gleapHash).executeOnExecutor(GleapExecutor.SERIAL);
+    }
+
     static void sendSessionUpdate(GleapMainActivity activity) {
         try {
             activity.sendMessage(GleapWidgetMessages.message("session-update", GleapWidgetMessages.sessionUpdate()));
         } catch (Exception exception) {
         }
+        // A file waiting for a renewed file session.
+        activity.protectedFiles().sessionChanged();
     }
 
-    private static void sendScreenshotUpdate(GleapMainActivity activity) {
-        try {
-            JSONObject message = new JSONObject();
-            String image = ScreenshotUtil.bitmapToBase64(GleapBug.getInstance().getScreenshot());
-            byte[] decodedString = Base64.decode(image, Base64.DEFAULT);
-            Bitmap decodedByte = BitmapFactory.decodeByteArray(decodedString, 0, decodedString.length);
-            GleapBug.getInstance().setScreenshot(decodedByte);
-
-            message.put("name", "screenshot-update");
-            message.put("data", "data:image/png;base64," + image);
-            activity.sendMessage(message.toString());
-        } catch (Exception err) {
+    private static void sendScreenshotUpdate(final GleapMainActivity activity) {
+        final Bitmap screenshot = GleapBug.getInstance().getScreenshot();
+        if (screenshot == null || screenshot.isRecycled()) {
+            return;
         }
+        final WeakReference<GleapMainActivity> weakActivity = new WeakReference<>(activity);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String image;
+                try {
+                    if (screenshot.isRecycled()) {
+                        return;
+                    }
+                    image = ScreenshotUtil.bitmapToBase64(screenshot);
+                    if (image == null || image.isEmpty()) {
+                        return;
+                    }
+                } catch (Error | Exception ignore) {
+                    return;
+                }
+                final GleapMainActivity target = weakActivity.get();
+                if (target == null) {
+                    return;
+                }
+                target.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!target.isTrustedWidgetPage()) {
+                            return;
+                        }
+                        try {
+                            target.sendMessage(GleapWidgetMessages.message(
+                                    "screenshot-update", "data:image/jpeg;base64," + image));
+                        } catch (Exception err) {
+                            // Ignore WebView delivery failures while closing.
+                        }
+                    }
+                });
+            }
+        }, "gleap-screenshot-encode").start();
     }
 }
