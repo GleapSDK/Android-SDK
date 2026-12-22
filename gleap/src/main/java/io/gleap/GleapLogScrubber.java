@@ -17,7 +17,8 @@ final class GleapLogScrubber {
     private static final String URL_PARAMS = "token|access_token|id_token|refresh_token|api_key|apikey"
             + "|password|secret|jwt|x-amz-security-token|x-amz-signature|sig";
     // "key": / key= / \"key\": and never a value that is only a literal (password: undefined is a useful hint).
-    private static final String SEPARATOR = "(\\\\?[\"']?\\s*[:=]\\s*)"
+    // Swift prints an optional as Optional("..."): the wrapper stays, the value in its quotes is masked.
+    private static final String SEPARATOR = "(\\\\?[\"']?\\s*[:=]\\s*(?:Optional\\((?=\\\\?[\"']))?)"
             + "(?!\\\\?[\"']?(?:undefined|null|true|false|nil|none|nan)\\b)";
     private static final String QUOTED = "\"(?:\\\\.|[^\"\\\\\\r\\n])*\"?|'(?:\\\\.|[^'\\\\\\r\\n])*'?"
             + "|\\\\\"[^\"\\\\\\r\\n]*(?:\\\\\")?";
