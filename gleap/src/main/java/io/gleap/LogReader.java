@@ -33,18 +33,7 @@ class LogReader {
     static final int MAX_LOG_LENGTH = 1000;
     static final int MAX_ERROR_LOG_LENGTH = 5000;
     static final String TRUNCATED_MARKER = "… [truncated]";
-    private static final String REDACTED = GleapNetworkLogSanitizer.REDACTED;
     private static final long ONE_DAY_MS = 24L * 60 * 60 * 1000;
-
-    // Lightweight secret scrubbing for logcat and console logs.
-    private static final Pattern BEARER_PATTERN = Pattern.compile(
-            "(?i)\\b(Bearer|Basic)\\s+[A-Za-z0-9\\-._~+/]+=*");
-    private static final Pattern JWT_PATTERN = Pattern.compile(
-            "\\beyJ[A-Za-z0-9_-]{6,}\\.eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]*");
-    private static final Pattern HEADER_SECRET_PATTERN = Pattern.compile(
-            "(?i)\\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token|x-access-token|api-token|gleap-hash|gleap-grant|x-file-session)(\\s*:\\s*)([^\\r\\n,;]+)");
-    private static final Pattern KV_SECRET_PATTERN = Pattern.compile(
-            "(?i)\\b(api_?key|password|passwd|secret|access_token|refresh_token|id_token|client_secret)(\\s*[:=]\\s*)(?:\"[^\"]*\"|'[^']*'|[^\\s&,;)}\\]\"']+)");
 
     // threadtime: "09-27 10:00:00.123  1234  1256 E Tag     : message"
     private static final Pattern THREADTIME = Pattern.compile(
@@ -84,6 +73,8 @@ class LogReader {
                 command.add("--pid=" + pid);
             }
             process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            // logcat reads nothing: its stdin pipe is closed at once instead of when the process is collected.
+            process.getOutputStream().close();
             List<String> lines = readLinesFromProcess(process, LOGCAT_TIMEOUT_MS);
 
             long now = System.currentTimeMillis();
@@ -222,44 +213,28 @@ class LogReader {
     }
 
     /**
-     * Masks obvious credentials (Bearer/Basic tokens, JWTs, Authorization/Cookie headers and
-     * common secret key=value pairs) in log text.
+     * What is sent for a log: cut to its size, then scrubbed (the marker stays outside the scrub,
+     * so a secret cut in half is still masked and the marker is kept).
      */
-    static String scrubSecrets(String text) {
-        if (text == null || text.isEmpty()) {
-            return text;
+    static String sendableLog(String log, String priority) {
+        int cut = cutIndex(log, priority);
+        if (cut < 0) {
+            return GleapLogScrubber.scrub(log == null ? "" : log);
         }
-        String scrubbed = JWT_PATTERN.matcher(text).replaceAll(Matcher.quoteReplacement(REDACTED));
-        scrubbed = BEARER_PATTERN.matcher(scrubbed).replaceAll("$1 " + Matcher.quoteReplacement(REDACTED));
-        scrubbed = HEADER_SECRET_PATTERN.matcher(scrubbed).replaceAll("$1$2" + Matcher.quoteReplacement(REDACTED));
-        scrubbed = KV_SECRET_PATTERN.matcher(scrubbed).replaceAll("$1$2" + Matcher.quoteReplacement(REDACTED));
-        return scrubbed;
+        return GleapLogScrubber.scrub(log.substring(0, cut)) + TRUNCATED_MARKER;
     }
 
-    /**
-     * Scrubs secrets and keeps a log at most 1000 characters long (5000 for errors), including the
-     * truncation marker.
-     */
-    static String sanitizeLog(String log, String priority) {
-        return capLog(scrubSecrets(log), priority);
-    }
-
-    /**
-     * Keeps a log at most 1000 characters long (5000 for errors), including the truncation marker.
-     */
-    static String capLog(String log, String priority) {
-        if (log == null) {
-            return "";
-        }
+    // Where a log longer than 1000 characters (5000 for errors) is cut to fit the marker, or -1.
+    private static int cutIndex(String log, String priority) {
         int max = GleapLogLevel.ERROR.name().equals(priority) ? MAX_ERROR_LOG_LENGTH : MAX_LOG_LENGTH;
-        if (log.length() <= max) {
-            return log;
+        if (log == null || log.length() <= max) {
+            return -1;
         }
         int cut = max - TRUNCATED_MARKER.length();
         if (Character.isHighSurrogate(log.charAt(cut - 1))) {
             cut--;
         }
-        return log.substring(0, cut) + TRUNCATED_MARKER;
+        return cut;
     }
 
     public void log(String msg, GleapLogLevel level) {
@@ -325,7 +300,7 @@ class LogReader {
                 JSONObject copy = (JSONObject) GleapNetworkLogSanitizer.deepCopy(entry);
                 Object log = copy.opt("log");
                 if (log instanceof String) {
-                    copy.put("log", sanitizeLog((String) log, copy.optString("priority")));
+                    copy.put("log", sendableLog((String) log, copy.optString("priority")));
                 }
                 long time = Long.MAX_VALUE;
                 Object date = copy.opt("date");

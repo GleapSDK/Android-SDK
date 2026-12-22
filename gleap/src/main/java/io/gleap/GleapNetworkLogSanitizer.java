@@ -26,8 +26,10 @@ import java.util.regex.Pattern;
  * <ol>
  *     <li>Entries whose url contains a blacklist entry are dropped (gleap.io / gleap.ai always).</li>
  *     <li>Request and response headers named like a prop are removed.</li>
- *     <li>The credential headers authorization, proxy-authorization, cookie and set-cookie are
- *     always masked with {@value #REDACTED}.</li>
+ *     <li>Credential headers ({@link #isCredentialHeader}) are always masked with
+ *     {@value #REDACTED}.</li>
+ *     <li>Url userinfo becomes {@code ***@}; secret query and fragment parameters (token, password,
+ *     api_key, ...) are always masked.</li>
  *     <li>Keys named like a prop are removed from JSON bodies at any depth. A prop containing a dot
  *     is also a path from the body root ({@code user.password}).</li>
  *     <li>Form fields and url query parameters named like a prop are removed.</li>
@@ -57,8 +59,6 @@ final class GleapNetworkLogSanitizer {
     // Keys holding a body: payload / responseText (spec), body / data (older Android shapes).
     private static final Set<String> BODY_KEYS = new HashSet<>(Arrays.asList(
             "payload", "responsetext", "body", "data"));
-
-    private static volatile BlacklistCache blacklistCache;
 
     private final Set<String> props = new HashSet<>();
     private final List<String[]> paths = new ArrayList<>();
@@ -128,15 +128,14 @@ final class GleapNetworkLogSanitizer {
      */
     static GleapNetworkLogSanitizer fromConfig() {
         GleapConfig config = GleapConfig.getInstance();
-        List<String> combinedBlacklist = mergeStrings(config.getBlackList(), Gleap.blacklist);
-        combinedBlacklist.addAll(configuredApiBlacklist(config));
         return new GleapNetworkLogSanitizer(
                 mergeStrings(config.getNetworkLogPropsToIgnore(), Gleap.propsToIgnore),
-                combinedBlacklist);
+                configuredBlacklist(config));
     }
 
-    static List<String> configuredApiBlacklist(GleapConfig config) {
-        List<String> entries = new ArrayList<>(2);
+    // Remote + local blacklist, plus a custom API / WebSocket host: the SDK's own calls.
+    private static List<String> configuredBlacklist(GleapConfig config) {
+        List<String> entries = mergeStrings(config.getBlackList(), Gleap.blacklist);
         addConfiguredHost(entries, config.getApiUrl());
         addConfiguredHost(entries, config.getWsApiUrl());
         return entries;
@@ -165,7 +164,7 @@ final class GleapNetworkLogSanitizer {
                 entries.add(lowerHost);
             }
         } catch (Exception ignore) {
-            // Ignore unparseable custom URLs when building the auto-blacklist.
+            // Not a url: nothing to add.
         }
     }
 
@@ -195,87 +194,10 @@ final class GleapNetworkLogSanitizer {
     }
 
     /**
-     * Checks a url against the current blacklist only (recording time, cached to avoid per-request
-     * allocations).
+     * Checks a url against the current blacklist only (recording time, cheap).
      */
     static boolean isBlacklistedByConfig(String url) {
-        if (url == null) {
-            return false;
-        }
-        GleapConfig config = GleapConfig.getInstance();
-        JSONArray remote = config.getBlackList();
-        JSONArray local = Gleap.blacklist;
-        String apiUrl = config.getApiUrl();
-        String wsApiUrl = config.getWsApiUrl();
-        BlacklistCache cached = blacklistCache;
-        if (cached == null || !cached.matches(remote, local, apiUrl, wsApiUrl)) {
-            cached = BlacklistCache.build(remote, local, apiUrl, wsApiUrl);
-            blacklistCache = cached;
-        }
-        String lowerUrl = url.toLowerCase(Locale.ROOT);
-        for (int i = 0; i < cached.entries.size(); i++) {
-            if (lowerUrl.contains(cached.entries.get(i))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static final class BlacklistCache {
-        final JSONArray remote;
-        final int remoteLength;
-        final JSONArray local;
-        final int localLength;
-        final String apiUrl;
-        final String wsApiUrl;
-        final List<String> entries;
-
-        private BlacklistCache(JSONArray remote, JSONArray local, String apiUrl, String wsApiUrl) {
-            this.remote = remote;
-            this.remoteLength = remote != null ? remote.length() : 0;
-            this.local = local;
-            this.localLength = local != null ? local.length() : 0;
-            this.apiUrl = apiUrl;
-            this.wsApiUrl = wsApiUrl;
-            this.entries = buildEntries(remote, local, apiUrl, wsApiUrl);
-        }
-
-        boolean matches(JSONArray remote, JSONArray local, String apiUrl, String wsApiUrl) {
-            return this.remote == remote
-                    && this.remoteLength == (remote != null ? remote.length() : 0)
-                    && this.local == local
-                    && this.localLength == (local != null ? local.length() : 0)
-                    && sameString(this.apiUrl, apiUrl)
-                    && sameString(this.wsApiUrl, wsApiUrl);
-        }
-
-        static BlacklistCache build(JSONArray remote, JSONArray local, String apiUrl, String wsApiUrl) {
-            return new BlacklistCache(remote, local, apiUrl, wsApiUrl);
-        }
-
-        private static List<String> buildEntries(JSONArray remote, JSONArray local, String apiUrl, String wsApiUrl) {
-            Set<String> urls = new LinkedHashSet<>(DEFAULT_BLACKLIST);
-            for (String item : mergeStrings(remote, local)) {
-                String normalized = normalize(item);
-                if (normalized != null) {
-                    urls.add(normalized);
-                }
-            }
-            List<String> apiHosts = new ArrayList<>(2);
-            addConfiguredHost(apiHosts, apiUrl);
-            addConfiguredHost(apiHosts, wsApiUrl);
-            for (String item : apiHosts) {
-                String normalized = normalize(item);
-                if (normalized != null) {
-                    urls.add(normalized);
-                }
-            }
-            return new ArrayList<>(urls);
-        }
-
-        private static boolean sameString(String a, String b) {
-            return a == null ? b == null : a.equals(b);
-        }
+        return new GleapNetworkLogSanitizer(null, configuredBlacklist(GleapConfig.getInstance())).isBlacklisted(url);
     }
 
     /**
@@ -383,7 +305,7 @@ final class GleapNetworkLogSanitizer {
         if (url == null) {
             return null;
         }
-        String sanitized = stripUserInfo(url);
+        String sanitized = maskUserInfo(url);
         int fragmentStart = sanitized.indexOf('#');
         String beforeFragment = fragmentStart < 0 ? sanitized : sanitized.substring(0, fragmentStart);
         String fragment = fragmentStart < 0 ? "" : sanitizeFragment(sanitized.substring(fragmentStart));
@@ -400,7 +322,7 @@ final class GleapNetworkLogSanitizer {
         return beforeFragment.substring(0, queryStart) + (cleaned.isEmpty() ? "" : "?" + cleaned) + fragment;
     }
 
-    private static String stripUserInfo(String url) {
+    private static String maskUserInfo(String url) {
         int schemeEnd = url.indexOf("://");
         if (schemeEnd < 0) {
             return url;
@@ -418,7 +340,7 @@ final class GleapNetworkLogSanitizer {
         if (at < authorityStart) {
             return url;
         }
-        return url.substring(0, authorityStart) + url.substring(at + 1);
+        return url.substring(0, authorityStart) + "***@" + url.substring(at + 1);
     }
 
     private String sanitizeFragment(String fragmentWithHash) {
@@ -704,11 +626,11 @@ final class GleapNetworkLogSanitizer {
                 continue;
             }
             String outputPart = part;
-            if (redactDefaultSensitive && !decodedLower.isEmpty() && SENSITIVE_URL_PARAMS.contains(decodedLower)) {
+            // An empty value stays empty: it tells that the parameter was sent without a secret.
+            if (redactDefaultSensitive && separator >= 0 && separator < part.length() - 1
+                    && isSensitiveUrlParam(decodedLower)) {
                 outputPart = name + "=" + REDACTED;
-                if (!outputPart.equals(part)) {
-                    changed = true;
-                }
+                changed = true;
             }
             if (kept.length() > 0) {
                 kept.append('&');
@@ -716,6 +638,16 @@ final class GleapNetworkLogSanitizer {
             kept.append(outputPart);
         }
         return changed ? kept.toString() : null;
+    }
+
+    // user[password] counts as password.
+    private static boolean isSensitiveUrlParam(String decodedLowerName) {
+        String name = decodedLowerName;
+        int open = name.lastIndexOf('[');
+        if (open >= 0 && name.endsWith("]")) {
+            name = name.substring(open + 1, name.length() - 1);
+        }
+        return SENSITIVE_URL_PARAMS.contains(name);
     }
 
     private static String decodeParamName(String name) {

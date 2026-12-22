@@ -15,7 +15,7 @@ class ConsoleLogEntry {
     ConsoleLogEntry(long time, String log, String priority) {
         this.time = time;
         this.priority = priority;
-        this.log = LogReader.sanitizeLog(log, priority);
+        this.log = LogReader.sendableLog(log, priority);
     }
 
     long getTime() {

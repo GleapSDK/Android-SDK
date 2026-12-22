@@ -62,15 +62,15 @@ public class LogHardeningTest {
     }
 
     @Test
-    public void stripsUrlUserInfoAndRedactsSensitiveQueryAndFragmentParams() {
+    public void masksUrlUserInfoAndRedactsSensitiveQueryAndFragmentParams() {
         GleapNetworkLogSanitizer sanitizer = new GleapNetworkLogSanitizer(Collections.<String>emptyList(), Collections.<String>emptyList());
 
         String cleaned = sanitizer.sanitizeUrl(
                 "https://alice:topsecret@api.example.com/v1/auth?page=1&api_key=k123&token=t456&X-Amz-Signature=s789#access_token=fragTok&tab=home");
 
-        assertFalse("Must strip URL userinfo", cleaned.contains("alice"));
-        assertFalse("Must strip URL password", cleaned.contains("topsecret"));
-        assertTrue(cleaned.startsWith("https://api.example.com/v1/auth?"));
+        assertFalse("Must mask URL userinfo", cleaned.contains("alice"));
+        assertFalse("Must mask URL password", cleaned.contains("topsecret"));
+        assertTrue(cleaned, cleaned.startsWith("https://***@api.example.com/v1/auth?"));
         assertTrue(cleaned.contains("page=1"));
         assertTrue(cleaned.contains("api_key=" + GleapNetworkLogSanitizer.REDACTED));
         assertTrue(cleaned.contains("token=" + GleapNetworkLogSanitizer.REDACTED));
@@ -162,22 +162,6 @@ public class LogHardeningTest {
         assertEquals("https://api.example.com/item/25", stored.getJSONObject(0).getString("url"));
         assertEquals("https://api.example.com/item/" + (total - 1),
                 stored.getJSONObject(stored.length() - 1).getString("url"));
-    }
-
-    @Test
-    public void logReaderScrubsCommonSecrets() {
-        String jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturePart123";
-        String line = "Authorization: Bearer abc.def_123 | jwt=" + jwt
-                + " | Cookie: sid=secretCookie; api_key=myKey123 password=\"s3cr3t\"";
-
-        String scrubbed = LogReader.scrubSecrets(line);
-
-        assertFalse(scrubbed.contains("abc.def_123"));
-        assertFalse(scrubbed.contains("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"));
-        assertFalse(scrubbed.contains("secretCookie"));
-        assertFalse(scrubbed.contains("myKey123"));
-        assertFalse(scrubbed.contains("s3cr3t"));
-        assertTrue(scrubbed.contains(GleapNetworkLogSanitizer.REDACTED));
     }
 
     @Test
