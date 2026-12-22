@@ -307,7 +307,24 @@ class PhoneMeta {
             return networkTypeFromCapabilities(caps);
         }
         NetworkInfo activeNetwork = cm.getActiveNetworkInfo();
-        return activeNetwork != null ? activeNetwork.getTypeName() : "OFFLINE";
+        return activeNetwork != null ? networkTypeFromLegacyType(activeNetwork.getType()) : "OFFLINE";
+    }
+
+    // Before Android 6; the names match networkTypeFromCapabilities.
+    @SuppressWarnings("deprecation")
+    static String networkTypeFromLegacyType(int type) {
+        switch (type) {
+            case ConnectivityManager.TYPE_VPN:
+                return "VPN";
+            case ConnectivityManager.TYPE_WIFI:
+                return "WIFI";
+            case ConnectivityManager.TYPE_MOBILE:
+                return "CELLULAR";
+            case ConnectivityManager.TYPE_ETHERNET:
+                return "ETHERNET";
+            default:
+                return "OTHER";
+        }
     }
 
     private static String networkTypeFromCapabilities(NetworkCapabilities caps) {
