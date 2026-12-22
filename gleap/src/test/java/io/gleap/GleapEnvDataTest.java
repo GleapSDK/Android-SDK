@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import android.net.ConnectivityManager;
+
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
@@ -72,5 +74,14 @@ public class GleapEnvDataTest {
 
         Gleap.getInstance().setDisableEnvData(false);
         assertFalse(PhoneMeta.isEnvDataDisabled());
+    }
+
+    @Test
+    public void android5NamesTheNetworkLikeNewerVersions() {
+        assertEquals("WIFI", PhoneMeta.networkTypeFromLegacyType(ConnectivityManager.TYPE_WIFI));
+        assertEquals("CELLULAR", PhoneMeta.networkTypeFromLegacyType(ConnectivityManager.TYPE_MOBILE));
+        assertEquals("ETHERNET", PhoneMeta.networkTypeFromLegacyType(ConnectivityManager.TYPE_ETHERNET));
+        assertEquals("VPN", PhoneMeta.networkTypeFromLegacyType(ConnectivityManager.TYPE_VPN));
+        assertEquals("OTHER", PhoneMeta.networkTypeFromLegacyType(ConnectivityManager.TYPE_BLUETOOTH));
     }
 }
