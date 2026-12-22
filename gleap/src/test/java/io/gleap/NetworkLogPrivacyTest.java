@@ -110,6 +110,16 @@ public class NetworkLogPrivacyTest {
     }
 
     @Test
+    public void aCustomApiUrlEndsAtItsHost() {
+        GleapConfig.getInstance().setApiUrl("http://localhost");
+        GleapConfig.getInstance().setWsApiUrl("wss://ws.shop.example");
+
+        assertTrue(GleapNetworkLogSanitizer.isBlacklistedByConfig("http://localhost/sessions"));
+        assertFalse(GleapNetworkLogSanitizer.isBlacklistedByConfig("http://localhost:3000/orders"));
+        assertFalse(GleapNetworkLogSanitizer.isBlacklistedByConfig("wss://ws.shop.example.org/prices"));
+    }
+
+    @Test
     public void truncatedJsonObjectOrArrayUnderIgnoredKeyFailsClosed() {
         GleapNetworkLogSanitizer sanitizer = new GleapNetworkLogSanitizer(
                 Arrays.asList("secret", "tokens"),
