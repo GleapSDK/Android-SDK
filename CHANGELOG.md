@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+Console logs also mask a value named only `token`, such as `token=abc123` or `{"token":"abc123"}`. Lines such as `Unexpected token: }`, `token: 5` and `Failed to get token: IOException` stay readable.
+
 ## 19.13.0
 Console logs are scrubbed before they leave the device: private keys, passwords and other secret key-value pairs, Authorization and Cookie values, JWTs, Bearer and Basic tokens, url userinfo and secret url parameters become `[REDACTED]`, in logcat lines, `Gleap.log` messages and attached console logs alike. A log is cut to its size first, so a secret cut in half is still masked.
 

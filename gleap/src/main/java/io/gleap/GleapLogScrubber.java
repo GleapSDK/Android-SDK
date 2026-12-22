@@ -17,10 +17,18 @@ final class GleapLogScrubber {
     private static final String URL_PARAMS = "token|access_token|id_token|refresh_token|api_key|apikey"
             + "|password|secret|jwt|x-amz-security-token|x-amz-signature|sig";
     // "key": / key= / \"key\": and never a value that is only a literal (password: undefined is a useful hint).
-    private static final String SEPARATOR = "(\\\\?[\"']?\\s*[:=]\\s*)"
+    // Swift prints an optional as Optional("..."): the wrapper stays, the value in its quotes is masked.
+    private static final String SEPARATOR = "(\\\\?[\"']?\\s*[:=]\\s*(?:Optional\\((?=\\\\?[\"']))?)"
             + "(?!\\\\?[\"']?(?:undefined|null|true|false|nil|none|nan)\\b)";
     private static final String QUOTED = "\"(?:\\\\.|[^\"\\\\\\r\\n])*\"?|'(?:\\\\.|[^'\\\\\\r\\n])*'?"
             + "|\\\\\"[^\"\\\\\\r\\n]*(?:\\\\\")?";
+    private static final String BARE = "[^\\s\"'&,;}\\])\\[{\\\\]+";
+    // "token" alone also names parser tokens and counts, and "Failed to get token: IOException" is no
+    // credential: its value is masked from 6 characters with a digit, in quotes also from 16 characters
+    // without one. An address stays readable.
+    private static final String TOKEN_CHAR = "[A-Za-z0-9._~+/=:|%-]";
+    private static final String LOOKS_LIKE_TOKEN = "(?!\\\\?[\"']?https?://)(?=\\\\?[\"']" + TOKEN_CHAR + "{16}"
+            + "|\\\\?[\"']?(?=" + TOKEN_CHAR + "{6})" + TOKEN_CHAR + "{0,63}[0-9])";
 
     private static final Pattern PEM = Pattern.compile(
             "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\\z)");
@@ -31,7 +39,9 @@ final class GleapLogScrubber {
             "(authorization|cookie)" + SEPARATOR + "(" + QUOTED + "|\\[[^\\]\\r\\n]*\\]?|[^\\r\\n\"'}\\]\\[\\\\]+)",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern KEY_VALUE = Pattern.compile(
-            "(" + SECRET_KEYS + ")" + SEPARATOR + "(" + QUOTED + "|[^\\s\"'&,;}\\])\\[{\\\\]+)",
+            "(" + SECRET_KEYS + ")" + SEPARATOR + "(" + QUOTED + "|" + BARE + ")", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TOKEN = Pattern.compile(
+            "((?:^|[^A-Za-z0-9_-])token)" + SEPARATOR + LOOKS_LIKE_TOKEN + "(" + QUOTED + "|" + BARE + ")",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern JWT = Pattern.compile(
             "(^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{4,}\\.eyJ[A-Za-z0-9_-]{4,}(?:\\.[A-Za-z0-9_-]*)?");
@@ -51,6 +61,7 @@ final class GleapLogScrubber {
         result = URL_PARAM.matcher(result).replaceAll("$1" + REDACTED);
         result = maskValues(HEADER, result);
         result = maskValues(KEY_VALUE, result);
+        result = maskValues(TOKEN, result);
         result = JWT.matcher(result).replaceAll("$1" + REDACTED);
         return SCHEME.matcher(result).replaceAll("$1$2" + REDACTED);
     }
