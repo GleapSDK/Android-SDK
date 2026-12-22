@@ -187,6 +187,7 @@ class GleapFeedbackButton {
                 GleapImageLoader.loadRound(GleapConfig.getInstance().getButtonLogo(), imageButton, new GleapImageLoaded() {
                     @Override
                     public void invoke(Bitmap bitmap) {
+                        // Without its logo (null) the button still opens the widget: show it either way.
                         fabIcon = bitmap;
 
                         local.runOnUiThread(new Runnable() {

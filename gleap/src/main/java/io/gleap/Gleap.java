@@ -1502,8 +1502,7 @@ public class Gleap implements iGleap {
 
     @Override
     public void setNotificationContainerOffset(int x, int y) {
-        GleapConfig.getInstance().setNotificationContainerOffsetX(x);
-        GleapConfig.getInstance().setNotificationContainerOffsetY(y);
+        GleapErrors.guard("setNotificationContainerOffset", () -> GleapOverlayManager.getInstance().setNotificationOffset(x, y));
     }
 
     /**

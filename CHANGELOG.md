@@ -19,6 +19,8 @@ Fixes: a session answer and a logout at the same time can no longer leave the ol
 
 The screenshot taken when the widget opens shows the app without the chat button. Session replays keep it.
 
+The chat button shows without its logo when the logo cannot be loaded; before, the button was missing. `setNotificationContainerOffset` also moves the cards of the screen that is already open; before, it applied from the next activity.
+
 TalkBack reads the round chat button by name: the project's button text, otherwise "Open support chat".
 
 ## 19.12.0

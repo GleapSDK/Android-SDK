@@ -117,6 +117,7 @@ class GleapImageLoader {
                 try {
                     Bitmap bitmap = downloadDownsampled(url, targetWidth, targetHeight);
                     if (bitmap == null) {
+                        reportFailure(imageLoaded);
                         return;
                     }
                     if (round) {
@@ -137,9 +138,16 @@ class GleapImageLoader {
                     });
                 } catch (Exception e) {
                     GleapLog.w("Could not load remote image", e);
+                    reportFailure(imageLoaded);
                 }
             }
         });
+    }
+
+    private static void reportFailure(GleapImageLoaded imageLoaded) {
+        if (imageLoaded != null) {
+            mainHandler.post(() -> imageLoaded.invoke(null));
+        }
     }
 
     private static void deliver(Bitmap bitmap, ImageView imageView, GleapImageLoaded imageLoaded, boolean round) {
