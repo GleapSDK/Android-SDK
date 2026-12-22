@@ -10,7 +10,7 @@ import android.text.InputType;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
-import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -46,16 +46,17 @@ public class ScreenshotMaskingE2ETest extends E2ETestBase {
         host.onActivity(new ActivityScenario.ActivityAction<E2EHostActivity>() {
             @Override
             public void perform(E2EHostActivity activity) {
-                FrameLayout content = new FrameLayout(activity);
+                LinearLayout content = new LinearLayout(activity);
+                content.setOrientation(LinearLayout.VERTICAL);
                 content.setBackgroundColor(Color.WHITE);
-                masked = block(activity, 0, Color.RED);
+                masked = redBlock(activity);
                 EditText field = new EditText(activity);
                 field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
                 field.setBackgroundColor(Color.RED);
                 field.setText("secret");
-                field.setLayoutParams(params(400));
+                field.setLayoutParams(aThirdOfTheScreen());
                 password = field;
-                plain = block(activity, 800, Color.RED);
+                plain = redBlock(activity);
                 content.addView(masked);
                 content.addView(password);
                 content.addView(plain);
@@ -133,17 +134,17 @@ public class ScreenshotMaskingE2ETest extends E2ETestBase {
         return screenshot.get();
     }
 
-    private static View block(E2EHostActivity activity, int top, int color) {
+    private static View redBlock(E2EHostActivity activity) {
         View view = new View(activity);
-        view.setBackgroundColor(color);
-        view.setLayoutParams(params(top));
+        view.setBackgroundColor(Color.RED);
+        view.setLayoutParams(aThirdOfTheScreen());
         return view;
     }
 
-    private static FrameLayout.LayoutParams params(int top) {
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(400, 200);
-        params.leftMargin = 100;
-        params.topMargin = top + 200;
+    // Shares of the screen, not pixels: every view is in the picture on small screens too.
+    private static LinearLayout.LayoutParams aThirdOfTheScreen() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+        params.setMargins(40, 40, 40, 40);
         return params;
     }
 
