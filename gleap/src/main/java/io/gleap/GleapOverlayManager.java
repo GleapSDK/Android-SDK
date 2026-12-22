@@ -469,6 +469,15 @@ class GleapOverlayManager {
     }
 
     /**
+     * Moves the message cards by an offset in dp, also those on screen. May be called from any thread.
+     */
+    void setNotificationOffset(int x, int y) {
+        GleapConfig.getInstance().setNotificationContainerOffsetX(x);
+        GleapConfig.getInstance().setNotificationContainerOffsetY(y);
+        GleapMainThread.post(() -> notifications.applyNotificationContainerConstraints(ActivityUtil.getCurrentActivity()));
+    }
+
+    /**
      * A collapsed stack expands on the first tap instead of activating the
      * front card — same as the web widget on touch devices. Returns true when
      * the tap was consumed by the expansion.

@@ -103,4 +103,19 @@ public class GleapSessionPropertiesTest {
 
         assertTrue(stored.equals(update));
     }
+
+    @Test
+    public void aFieldTheServerSendsAsNullStaysUnsetAndTheOthersAreRead() throws Exception {
+        GleapSessionProperties guest = GleapSessionProperties.fromJSONObject(new JSONObject(
+                "{\"userId\":null,\"name\":null,\"email\":null,\"value\":null,\"sla\":null,\"companyName\":null,"
+                        + "\"avatar\":null,\"companyId\":null,\"customData\":null,\"plan\":\"pro\"}"));
+
+        assertNull("a guest is not a user called null", guest.getUserId());
+        assertNull(guest.getName());
+        assertNull(guest.getEmail());
+        assertNull(guest.getCompanyName());
+        assertNull(guest.getAvatar());
+        assertNull(guest.getCompanyId());
+        assertEquals("pro", guest.getPlan());
+    }
 }

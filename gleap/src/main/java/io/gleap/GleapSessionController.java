@@ -25,6 +25,8 @@ public class GleapSessionController {
     // Counts the logouts (clearUserSession). A request started before a logout neither applies
     // its result nor acts on its failure: it must not bring the cleared session or user back.
     private final AtomicInteger identityGeneration = new AtomicInteger();
+    // Orders the store writes of a session answer with a logout's clear. Taken after `this`, never before.
+    private final Object storeLock = new Object();
     // The grant a signed identify returned (identity.grant), the session it was issued to and
     // its expiry (ms, 0 = unknown). Kept in the store too, so an app restart stays signed until
     // it expires. Sent as Gleap-Grant only with that session's id.
@@ -282,7 +284,7 @@ public class GleapSessionController {
             identityGeneration.incrementAndGet();
             // Revoke the file session before the session that holds it is dropped.
             GleapFileAccess.onLogout(gleapSession != null ? gleapSession.getFileAccessToken() : null);
-            store.clear();
+            clearStore();
             grantStored = false;
 
             if (gleapSession != null) {
@@ -330,7 +332,7 @@ public class GleapSessionController {
                 unregisterPushMessageGroup(gleapSession.getHash());
                 gleapSession.setFileAccess(null, null);
             }
-            store.clear();
+            clearStore();
             grantStored = false;
             setGrantInMemory(null, null);
             identityMode = null;
@@ -481,14 +483,7 @@ public class GleapSessionController {
         grantRenewal.incrementAndGet();
     }
 
-    /**
-     * Takes the grant from a session answer for session {@code id}: {@code identity.grant} is
-     * stored, an {@code identity} without one drops it (an unsigned identify ends the signed
-     * session), an answer without {@code identity} keeps it while it is the same session.
-     *
-     * @return true when the grant changed
-     */
-    private boolean applyGrant(JSONObject result, String id) {
+    private int applyGrantInMemory(JSONObject result, String id) {
         String before = grant;
         JSONObject identity = result.optJSONObject("identity");
         if (identity != null) {
@@ -505,16 +500,26 @@ public class GleapSessionController {
         }
         if (grant == null) {
             if (grantStored) {
-                store.remove("grant");
-                store.remove("grant_session_id");
                 grantStored = false;
+                return -1;
             }
-        } else if (!grant.equals(before)) {
-            store.putString("grant", grant);
-            store.putString("grant_session_id", grantSessionId);
-            grantStored = true;
+            return 0;
         }
-        return !sameValue(before, grant);
+        if (!grant.equals(before)) {
+            grantStored = true;
+            return 1;
+        }
+        return 0;
+    }
+
+    private void persistGrant(int grantAction, String grantValue, String sessionId) {
+        if (grantAction < 0) {
+            store.remove("grant");
+            store.remove("grant_session_id");
+        } else if (grantAction > 0 && grantValue != null && sessionId != null) {
+            store.putString("grant", grantValue);
+            store.putString("grant_session_id", sessionId);
+        }
     }
 
     /**
@@ -645,15 +650,29 @@ public class GleapSessionController {
         }
     }
 
-    public void mergeUserSession(String id, String hash) {
+    private void mergeUserSessionInMemory(String id, String hash) {
         if (gleapSession == null) {
             gleapSession = new GleapSession(id, hash);
         } else {
             gleapSession.setHash(hash);
             gleapSession.setId(id);
         }
-        store.putString("session_hash", hash);
-        store.putString("session_id", id);
+    }
+
+    /**
+     * Updates the current session id and hash in memory and persists them to the session store.
+     *
+     * @param id   the session id
+     * @param hash the session hash
+     */
+    public void mergeUserSession(String id, String hash) {
+        synchronized (this) {
+            mergeUserSessionInMemory(id, hash);
+        }
+        synchronized (storeLock) {
+            store.putString("session_hash", hash);
+            store.putString("session_id", id);
+        }
     }
 
     public GleapSession getUserSession() {
@@ -662,7 +681,20 @@ public class GleapSessionController {
 
     public void setGleapUserSession(GleapSessionProperties gleapUser) {
         this.gleapSessionProperties = gleapUser;
+        synchronized (storeLock) {
+            persistGleapUserSession(gleapUser);
+        }
+    }
 
+    // Called with the controller's lock held, after the generation changed: a session answer
+    // that is storing right now finishes first, one that has not started skips its writes.
+    private void clearStore() {
+        synchronized (storeLock) {
+            store.clear();
+        }
+    }
+
+    private void persistGleapUserSession(GleapSessionProperties gleapUser) {
         if (gleapUser == null) {
             return;
         }
@@ -809,6 +841,10 @@ public class GleapSessionController {
                 // registerPushMessageGroup(hash) below would no-op when the previous
                 // value happens to be cached here.
                 GleapSession session;
+                GleapSessionProperties propsToPersist;
+                int grantAction;
+                String grantToPersist;
+                String grantSessionToPersist;
                 synchronized (this) {
                     if (!isCurrentGeneration(generation)) {
                         GleapLog.i("Dropped a session answer from before the logout");
@@ -827,14 +863,15 @@ public class GleapSessionController {
                     String previousToken = gleapSession != null ? gleapSession.getFileAccessToken() : null;
                     String previousExpiresAt = gleapSession != null ? gleapSession.getFileAccessExpiresAt() : null;
 
-                    mergeUserSession(id, hash);
+                    mergeUserSessionInMemory(id, hash);
                     setSessionLoaded(true);
                     gleapSession = getUserSession();
 
-                    // Update current session in session controller.
+                    // Update current session in session controller (persisted outside this lock).
                     GleapSessionProperties gleapSessionProperties = GleapSessionProperties.fromJSONObject(result);
-                    setGleapUserSession(gleapSessionProperties);
-                    // The accepted identity token, in memory only (set after it was stored).
+                    this.gleapSessionProperties = gleapSessionProperties;
+                    propsToPersist = gleapSessionProperties;
+                    // The accepted identity token, in memory only (persistGleapUserSession skips JWTs).
                     String userJwt = fromIdentify ? sentHash
                             : (id.equals(previousId) && sameValue(gleapSessionProperties.getUserId(), previousUserId) ? previousUserJwt : null);
                     if (GleapUserJwt.isUserJwt(userJwt)) {
@@ -857,7 +894,9 @@ public class GleapSessionController {
                     session = gleapSession;
 
                     // The grant of a signed identify.
-                    applyGrant(result, id);
+                    grantAction = applyGrantInMemory(result, id);
+                    grantToPersist = grant;
+                    grantSessionToPersist = grantSessionId;
                     scheduleGrantRenewal();
 
                     // A returning user on a project that switched to Signed: the session is
@@ -881,6 +920,17 @@ public class GleapSessionController {
                         if (held != null) {
                             pendingIdentificationAction = held;
                         }
+                    }
+                }
+
+                // Stored outside synchronized(this): each write is a Keystore call, and the
+                // controller's lock is taken on the main thread. storeLock orders it with a logout.
+                synchronized (storeLock) {
+                    if (isCurrentGeneration(generation)) {
+                        store.putString("session_hash", hash);
+                        store.putString("session_id", id);
+                        persistGleapUserSession(propsToPersist);
+                        persistGrant(grantAction, grantToPersist, grantSessionToPersist);
                     }
                 }
 

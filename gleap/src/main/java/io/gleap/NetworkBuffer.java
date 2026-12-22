@@ -12,6 +12,7 @@ import java.util.ArrayDeque;
  */
 public class NetworkBuffer {
     static final int MAX_AMOUNT = 30;
+    static final int MAX_ATTACHED_AMOUNT = 100;
 
     private final ArrayDeque<Networklog> networklogs = new ArrayDeque<>();
     private JSONArray attachedNetworkLogs = new JSONArray();
@@ -45,7 +46,9 @@ public class NetworkBuffer {
     public void attachNetworkLogs(Networklog[] networklogs) {
         JSONArray attached = new JSONArray();
         if (networklogs != null) {
-            for (Networklog networklog : networklogs) {
+            int start = Math.max(0, networklogs.length - MAX_ATTACHED_AMOUNT);
+            for (int i = start; i < networklogs.length; i++) {
+                Networklog networklog = networklogs[i];
                 if (networklog != null) {
                     attached.put(networklog.toRawJSON());
                 }
@@ -60,12 +63,14 @@ public class NetworkBuffer {
     void attachNetworkLogs(JSONArray networkLogs) {
         JSONArray attached = new JSONArray();
         if (networkLogs != null) {
-            for (int i = 0; i < networkLogs.length(); i++) {
+            int start = Math.max(0, networkLogs.length() - MAX_ATTACHED_AMOUNT);
+            for (int i = start; i < networkLogs.length(); i++) {
                 Object entry = networkLogs.opt(i);
                 if (entry instanceof JSONObject) {
                     try {
                         attached.put(GleapNetworkLogSanitizer.deepCopy(entry));
                     } catch (Exception ignore) {
+                        // Skip entries that cannot be deep-copied.
                     }
                 }
             }

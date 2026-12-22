@@ -341,10 +341,7 @@ class GleapChatMessage {
 
         float cornerRadius = convertDpToPixel(4, local);
 
-        float progress = (float) getCurrentStep() / (float) getTotalSteps();
-        if (progress < 1.0) {
-            progress += 0.04;
-        }
+        float progress = computeChecklistProgress(getCurrentStep(), getTotalSteps());
 
         // Progress Bar Container
         LinearLayout progressBarContainer = new LinearLayout(local);
@@ -361,7 +358,9 @@ class GleapChatMessage {
         View progressBar = new View(local);
         LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, progress);
         progressBar.setLayoutParams(barParams);
-        GradientDrawable progressBarDrawable = createRoundedRectangleDrawable(Color.parseColor(GleapConfig.getInstance().getColor()), cornerRadius, cornerRadius, cornerRadius, cornerRadius);
+        GradientDrawable progressBarDrawable = createRoundedRectangleDrawable(
+                parseColorSafe(GleapConfig.getInstance().getColor(), 0xFF485BFF),
+                cornerRadius, cornerRadius, cornerRadius, cornerRadius);
         progressBar.setBackground(progressBarDrawable);
         progressBarContainer.addView(progressBar);
 
@@ -373,7 +372,8 @@ class GleapChatMessage {
 
         TextView nextStepComponent = new TextView(local);
         nextStepComponent.setId(View.generateViewId());
-        nextStepComponent.setText(getNextStepTitle().replace("{{name}}", getFirstName()));
+        String nextStep = getNextStepTitle() != null ? getNextStepTitle() : "";
+        nextStepComponent.setText(nextStep.replace("{{name}}", getFirstName()));
         nextStepComponent.setTextColor(subTextColor);
         nextStepComponent.setTextSize(14);
         LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
@@ -394,6 +394,26 @@ class GleapChatMessage {
 
         layout = completeMessage;
         return completeMessage;
+    }
+
+    static float computeChecklistProgress(int currentStep, int totalSteps) {
+        if (totalSteps <= 0) {
+            return 0f;
+        }
+        float progress = Math.max(0f, Math.min(1f, (float) currentStep / (float) totalSteps));
+        if (progress < 1.0f) {
+            progress = Math.min(1.0f, progress + 0.04f);
+        }
+        return progress;
+    }
+
+    private static int parseColorSafe(String hex, int fallback) {
+        try {
+            return Color.parseColor(hex);
+        } catch (Exception ignore) {
+            // Invalid remote color falls back to the default accent color.
+            return fallback;
+        }
     }
 
     private GradientDrawable createRoundedRectangleDrawable(int color, float topLeft, float topRight, float bottomRight, float bottomLeft) {

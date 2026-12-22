@@ -65,32 +65,46 @@ public class GleapWebPermissionsTest {
 
     @Test
     public void onlyTheMicrophoneIsGrantedFromAMixedRequest() {
+        String widgetOrigin = GleapConfig.getInstance().getiFrameUrl();
         new GleapWebPermissions(activityWithAllPermissions()).onPermissionRequest(request(
                 PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID,
                 PermissionRequest.RESOURCE_AUDIO_CAPTURE,
                 PermissionRequest.RESOURCE_MIDI_SYSEX,
-                "android.webkit.resource.SOMETHING_NEW"));
+                "android.webkit.resource.SOMETHING_NEW"), widgetOrigin);
 
         assertEquals(Arrays.asList("grant [" + PermissionRequest.RESOURCE_AUDIO_CAPTURE + "]"), answers);
     }
 
     @Test
     public void aRequestForOtherResourcesIsDenied() {
+        String widgetOrigin = GleapConfig.getInstance().getiFrameUrl();
         new GleapWebPermissions(activityWithAllPermissions()).onPermissionRequest(request(
                 PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID,
-                PermissionRequest.RESOURCE_MIDI_SYSEX));
+                PermissionRequest.RESOURCE_MIDI_SYSEX), widgetOrigin);
 
         assertEquals(Arrays.asList("deny"), answers);
     }
 
     @Test
     public void theRequestIsAnsweredOnce() {
+        String widgetOrigin = GleapConfig.getInstance().getiFrameUrl();
         new GleapWebPermissions(activityWithAllPermissions()).onPermissionRequest(request(
                 PermissionRequest.RESOURCE_AUDIO_CAPTURE,
-                PermissionRequest.RESOURCE_VIDEO_CAPTURE));
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE), widgetOrigin);
 
         assertEquals(1, answers.size());
         assertTrue(answers.get(0), answers.get(0).contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE));
         assertTrue(answers.get(0), answers.get(0).contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE));
+    }
+
+    @Test
+    public void requestsFromUntrustedOrMissingOriginsAreDenied() {
+        GleapWebPermissions permissions = new GleapWebPermissions(activityWithAllPermissions());
+        permissions.onPermissionRequest(request(PermissionRequest.RESOURCE_AUDIO_CAPTURE));
+        permissions.onPermissionRequest(
+                request(PermissionRequest.RESOURCE_AUDIO_CAPTURE, PermissionRequest.RESOURCE_VIDEO_CAPTURE),
+                "https://evil.example/frame");
+
+        assertEquals(Arrays.asList("deny", "deny"), answers);
     }
 }

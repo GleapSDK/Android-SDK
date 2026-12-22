@@ -107,23 +107,23 @@ final class GleapWidgetMessages {
     }
 
     /**
-     * The part of collect-ticket-data that is ready right away (the logs are added later).
+     * The part of collect-ticket-data that does not perform slow IPCs (metaData and logs are
+     * collected on a background thread).
      */
-    static JSONObject ticketData() throws JSONException {
+    static JSONObject ticketDataWithoutMeta() throws JSONException {
         GleapBug gleapBug = GleapBug.getInstance();
         JSONObject data = new JSONObject();
         data.put("formData", gleapBug.getTicketAttributes());
         data.put("customData", gleapBug.getCustomData());
         data.put("customEventLog", gleapBug.getCustomEventLog());
 
-        PhoneMeta phoneMeta = gleapBug.getPhoneMeta();
-        if (phoneMeta != null) {
-            data.put("metaData", phoneMeta.getJSONObj());
-        }
-
         try {
-            data.put("tags", new JSONArray(gleapBug.getTags()));
+            String[] tags = gleapBug.getTags();
+            if (tags != null) {
+                data.put("tags", new JSONArray(tags));
+            }
         } catch (Exception ex) {
+            // Skip invalid tags array.
         }
         return data;
     }

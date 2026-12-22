@@ -145,7 +145,7 @@ final class GleapUserJwtProviderGate {
                         }
                     });
                 } catch (Error | Exception error) {
-                    finish(thisCall, null, "it threw " + error);
+                    finish(thisCall, null, "it threw " + error.getClass().getSimpleName());
                 }
             }
         });

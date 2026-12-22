@@ -1,21 +1,13 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
-
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Consumer ProGuard / R8 rules packaged into the Gleap AAR.
+# Keep WebView JavaScript bridge methods invoked by name from the Gleap messenger, banners, and modals,
+# and the annotation a WebView looks for on them.
+-keepattributes RuntimeVisibleAnnotations
+-keepclassmembers class io.gleap.GleapWidgetBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class io.gleap.GleapBanner$GleapBannerJSBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class io.gleap.GleapModal$GleapModalJSBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

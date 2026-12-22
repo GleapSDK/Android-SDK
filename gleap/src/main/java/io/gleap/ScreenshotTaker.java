@@ -29,7 +29,7 @@ class ScreenshotTaker {
         if (GleapConfig.getInstance().getPlainConfig() != null) {
             GleapDetectorUtil.stopAllDetectors();
 
-            ScreenshotUtil.takeScreenshot(new ScreenshotUtil.GetImageCallback() {
+            ScreenshotUtil.takeScreenshotWithoutButton(new ScreenshotUtil.GetImageCallback() {
                 @Override
                 public void getImage(Bitmap bitmap) {
                     // Without a screenshot (it could not be taken) the widget opens without one.

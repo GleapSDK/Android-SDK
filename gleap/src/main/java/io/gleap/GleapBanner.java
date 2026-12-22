@@ -20,6 +20,8 @@ import androidx.cardview.widget.CardView;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.lang.ref.WeakReference;
+
 import gleap.io.gleap.R;
 
 class GleapBanner {
@@ -27,12 +29,12 @@ class GleapBanner {
     private final String bannerUrl = GleapConfig.getInstance().getBannerUrl();
     private WebView webView = null;
     private LinearLayout layout;
-    private Activity parentActivity;
+    private final WeakReference<Activity> parentActivityRef;
     private boolean initialized = false;
 
     public GleapBanner(JSONObject bannerData, Activity activity) {
         this.bannerData = bannerData;
-        this.parentActivity = activity;
+        this.parentActivityRef = new WeakReference<>(activity);
         generateComponent();
     }
 
@@ -66,6 +68,8 @@ class GleapBanner {
 
     public void clearComponent() {
         if (this.webView != null) {
+            this.webView.removeJavascriptInterface("GleapBannerJSBridge");
+            this.webView.stopLoading();
             this.webView.clearHistory();
             this.webView.clearCache(true);
             this.webView.onPause();
@@ -76,10 +80,19 @@ class GleapBanner {
         this.layout = null;
         this.webView = null;
         this.bannerData = null;
+        this.parentActivityRef.clear();
+    }
+
+    private boolean isTrustedBannerPage() {
+        return webView != null && GleapCapture.sameOrigin(webView.getUrl(), bannerUrl);
     }
 
     public LinearLayout getBannerComponent() {
-        LinearLayout bannerContainer = new LinearLayout(this.parentActivity);
+        final Activity activity = parentActivityRef.get();
+        if (activity == null) {
+            return null;
+        }
+        LinearLayout bannerContainer = new LinearLayout(activity);
         bannerContainer.setOrientation(LinearLayout.VERTICAL);
         bannerContainer.setGravity(Gravity.TOP);
         LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(
@@ -90,11 +103,15 @@ class GleapBanner {
         bannerContainer.setId(View.generateViewId());
         bannerContainer.setVisibility(View.GONE);
 
-        this.parentActivity.runOnUiThread(new Runnable() {
+        activity.runOnUiThread(new Runnable() {
             public void run() {
+                Activity host = parentActivityRef.get();
+                if (host == null || host.isFinishing()) {
+                    return;
+                }
                 try {
                     // Create the WebView and load a URL
-                    webView = new WebView(parentActivity);
+                    webView = new WebView(host);
                     LinearLayout.LayoutParams webViewParams = new LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             100
@@ -103,6 +120,8 @@ class GleapBanner {
 
                     WebSettings settings = webView.getSettings();
                     settings.setJavaScriptEnabled(true);
+                    settings.setAllowFileAccess(false);
+                    settings.setAllowContentAccess(false);
                     settings.setLoadWithOverviewMode(false);
                     settings.setUseWideViewPort(false);
                     settings.setBuiltInZoomControls(false);
@@ -115,10 +134,10 @@ class GleapBanner {
                     webView.loadUrl(bannerUrl);
 
                     if (isFloating()) {
-                        CardView cardView = new CardView(parentActivity);
+                        CardView cardView = new CardView(host);
                         cardView.setBackgroundResource(R.drawable.rounded_corner);
                         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                        params.setMargins(convertDpToPixel(20, parentActivity), convertDpToPixel(20, parentActivity), convertDpToPixel(20, parentActivity), convertDpToPixel(20, parentActivity));
+                        params.setMargins(convertDpToPixel(20, host), convertDpToPixel(20, host), convertDpToPixel(20, host), convertDpToPixel(20, host));
                         cardView.setLayoutParams(params);
                         cardView.setElevation(20f);
                         cardView.addView(webView);
@@ -141,10 +160,15 @@ class GleapBanner {
 
         @JavascriptInterface
         public void gleapBannerCallback(String object) {
-            if (parentActivity != null) {
-                parentActivity.runOnUiThread(new Runnable() {
+            final Activity activity = parentActivityRef.get();
+            if (activity != null) {
+                activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        if (!isTrustedBannerPage()) {
+                            GleapLog.w("Ignored banner bridge message from an untrusted page");
+                            return;
+                        }
                         try {
                             JSONObject gleapCallback = new JSONObject(object);
                             String command = gleapCallback.getString("name");
@@ -245,7 +269,13 @@ class GleapBanner {
 
         private void updateMinHeight(int minHeight) {
             Activity local = ActivityUtil.getCurrentActivity();
+            if (webView == null || local == null) {
+                return;
+            }
             ViewGroup.LayoutParams webViewParams = webView.getLayoutParams();
+            if (webViewParams == null) {
+                return;
+            }
             webViewParams.height = convertDpToPixel(minHeight, local);
             webView.setLayoutParams(webViewParams);
         }
@@ -285,7 +315,7 @@ class GleapBanner {
     private class GleapWebViewClient extends WebViewClient {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, String url) {
-            return GleapExternalLinks.openOutside(parentActivity, url, bannerUrl);
+            return GleapExternalLinks.openOutside(parentActivityRef.get(), url, bannerUrl);
         }
 
         @Override

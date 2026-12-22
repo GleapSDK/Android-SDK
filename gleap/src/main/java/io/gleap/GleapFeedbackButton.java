@@ -23,6 +23,9 @@ import androidx.constraintlayout.widget.ConstraintSet;
  * classic "Feedback" tab on a screen edge, as the remote config says.
  */
 class GleapFeedbackButton {
+    // What a screen reader calls the round button when the project has no button text, as on the web.
+    private static final String DEFAULT_NAME = "Open support chat";
+
     private final GleapOverlayManager owner;
     // The button's parent in the overlay; null while there is no button.
     ConstraintLayout container;
@@ -116,10 +119,16 @@ class GleapFeedbackButton {
         }
     }
 
+    private static String name() {
+        String text = GleapConfig.getInstance().getWidgetButtonText();
+        return text != null && !text.trim().isEmpty() ? text.trim() : DEFAULT_NAME;
+    }
+
     private void renderModernFeedbackButton(Activity local) {
         try {
             if (imageButton == null) {
                 imageButton = new ImageButton(local);
+                imageButton.setContentDescription(name());
                 imageButton.setId(View.generateViewId());
 
                 GradientDrawable gdDefault = new GradientDrawable();
@@ -178,6 +187,7 @@ class GleapFeedbackButton {
                 GleapImageLoader.loadRound(GleapConfig.getInstance().getButtonLogo(), imageButton, new GleapImageLoaded() {
                     @Override
                     public void invoke(Bitmap bitmap) {
+                        // Without its logo (null) the button still opens the widget: show it either way.
                         fabIcon = bitmap;
 
                         local.runOnUiThread(new Runnable() {
