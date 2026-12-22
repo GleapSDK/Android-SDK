@@ -141,11 +141,11 @@ final class GleapNetworkLogSanitizer {
         return entries;
     }
 
-    // The whole url (origin and path), so the app's other requests to the same host stay in the logs.
+    // The whole url (origin and path) up to its slash, so the app's other requests to the same host stay in the logs.
     private static void addConfiguredUrl(List<String> entries, String rawUrl) {
         String url = rawUrl == null ? "" : rawUrl.trim();
         if (CONFIGURED_URL.matcher(url).find()) {
-            entries.add(url.replaceAll("/+$", ""));
+            entries.add(url.replaceAll("/+$", "") + "/");
         }
     }
 
