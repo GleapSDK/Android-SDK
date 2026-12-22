@@ -136,6 +136,20 @@ public class GleapRemoteConfigTest {
     }
 
     @Test
+    public void anEmptyButtonTextKeepsTheDefault() throws Exception {
+        GleapConfig config = apply(new JSONObject().put("widgetButtonText", JSONObject.NULL));
+
+        assertEquals("Feedback", config.getWidgetButtonText());
+    }
+
+    @Test
+    public void anEmptyButtonTextDoesNotStopTheRestOfTheConfig() throws Exception {
+        GleapConfig config = apply(new JSONObject().put("widgetButtonText", JSONObject.NULL).put("buttonX", 42));
+
+        assertEquals(42, config.getButtonX());
+    }
+
+    @Test
     public void valuesMissingFromALaterConfigKeepTheirValue() throws Exception {
         apply(new JSONObject().put("enableConsoleLogs", false).put("buttonX", 42));
         GleapConfig config = apply(new JSONObject().put("buttonY", 7));

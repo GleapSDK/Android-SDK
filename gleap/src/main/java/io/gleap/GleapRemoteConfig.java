@@ -71,7 +71,8 @@ final class GleapRemoteConfig {
                 }
             }
 
-            if (flowConfigs.has("widgetButtonText")) {
+            // Projects that never set the text have null here, which getString would read as "null" on a device.
+            if (!flowConfigs.isNull("widgetButtonText")) {
                 target.widgetButtonText = flowConfigs.getString("widgetButtonText");
             }
 

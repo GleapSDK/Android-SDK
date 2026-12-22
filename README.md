@@ -28,7 +28,7 @@ dependencies {
 dependencies {
 ...
 
-implementation group: 'io.gleap', name: 'gleap-android-sdk', version: '19.13.0'
+implementation group: 'io.gleap', name: 'gleap-android-sdk', version: '20.0.0'
 }
 ```
 
