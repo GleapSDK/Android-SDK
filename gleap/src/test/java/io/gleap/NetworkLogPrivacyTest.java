@@ -99,6 +99,17 @@ public class NetworkLogPrivacyTest {
     }
 
     @Test
+    public void aCustomApiUrlOnTheAppsOwnHostKeepsTheAppsRequests() {
+        GleapConfig.getInstance().setApiUrl("https://api.shop.example/gleap/");
+        GleapConfig.getInstance().setWsApiUrl("not a url");
+
+        assertTrue(GleapNetworkLogSanitizer.isBlacklistedByConfig("https://API.shop.example/gleap/sessions"));
+        assertFalse(GleapNetworkLogSanitizer.isBlacklistedByConfig("https://api.shop.example/orders"));
+        assertFalse(GleapNetworkLogSanitizer.isBlacklistedByConfig("https://pay.example/?merchant=api.shop.example"));
+        assertFalse(GleapNetworkLogSanitizer.isBlacklistedByConfig("https://shop.example/not a url"));
+    }
+
+    @Test
     public void truncatedJsonObjectOrArrayUnderIgnoredKeyFailsClosed() {
         GleapNetworkLogSanitizer sanitizer = new GleapNetworkLogSanitizer(
                 Arrays.asList("secret", "tokens"),

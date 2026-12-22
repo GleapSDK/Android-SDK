@@ -41,6 +41,16 @@ public class GleapCaptureTest {
         assertFalse(GleapCapture.sameOrigin("http://10.0.2.2:8788/widget/appnew", "http://10.0.2.2:8787/widget/appnew"));
     }
 
+    /** A custom frame, banner or modal url written with http whose server redirects to https. */
+    @Test
+    public void aPageThatMovedToHttpsOnTheSameHostStaysTrusted() {
+        assertTrue(GleapCapture.sameOrigin("https://support.example.com/widget?x=1", "http://support.example.com/widget"));
+
+        assertFalse(GleapCapture.sameOrigin("https://example.com/widget", "http://support.example.com/widget"));
+        assertFalse(GleapCapture.sameOrigin("https://support.example.com:8443/widget", "http://support.example.com/widget"));
+        assertFalse(GleapCapture.sameOrigin("https://10.0.2.2/widget", "http://10.0.2.2:8787/widget"));
+    }
+
     @Test
     public void passwordsPaymentCardsAndOneTimeCodesAreMasked() {
         int text = android.text.InputType.TYPE_CLASS_TEXT;
